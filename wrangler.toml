@@ -1,0 +1,43 @@
+# Southleft WordPress MCP - Cloudflare Workers Configuration
+name = "southleft-mcp"
+main = "src/workers/index.ts"
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# KV Namespaces for session storage
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "placeholder_sessions_id"
+preview_id = "placeholder_sessions_preview_id"
+
+# Environment variables (non-secret)
+[vars]
+ENVIRONMENT = "production"
+LOG_LEVEL = "info"
+SESSION_TTL_HOURS = "24"
+ALLOWED_ORIGINS = "https://claude.ai,https://app.claude.ai"
+WP_SITE_URL = ""
+
+# Secrets (set via: wrangler secret put SECRET_NAME)
+# - SESSION_SECRET
+# - WP_APP_PASSWORD (stored per-session in KV, not global)
+
+# Development environment
+[env.dev]
+name = "southleft-mcp-dev"
+vars = { ENVIRONMENT = "development", LOG_LEVEL = "debug" }
+
+[[env.dev.kv_namespaces]]
+binding = "SESSIONS"
+id = "placeholder_dev_sessions_id"
+preview_id = "placeholder_dev_sessions_preview_id"
+
+# Staging environment
+[env.staging]
+name = "southleft-mcp-staging"
+vars = { ENVIRONMENT = "staging", LOG_LEVEL = "info" }
+
+[[env.staging.kv_namespaces]]
+binding = "SESSIONS"
+id = "placeholder_staging_sessions_id"
+preview_id = "placeholder_staging_sessions_preview_id"

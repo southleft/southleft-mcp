@@ -1,0 +1,8 @@
+# Development environment variables
+# Copy this to .dev.vars and fill in your values
+
+# Session encryption secret (generate with: openssl rand -base64 32)
+SESSION_SECRET=your_session_secret_here
+
+# WordPress site URL (optional - can be set per-session)
+WP_SITE_URL=https://southleft.lndo.site
