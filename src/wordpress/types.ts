@@ -321,6 +321,8 @@ export interface PlannerAsset {
   type: 'image' | 'video';
   caption?: string;
   notes?: string; // Additional context about the asset
+  alt_text?: string; // Explicit alt text (optional, will use caption as fallback)
+  featured?: boolean; // If true, use as featured image for the post
 }
 
 /**
@@ -376,6 +378,8 @@ export interface MediaPlacement {
   usage: 'inline' | 'gallery' | 'featured';
   suggested_alt: string;
   suggested_caption: string;
+  media_id?: number; // Resolved WP media ID (populated during apply step)
+  is_featured?: boolean; // True if this is the featured image
 }
 
 /**

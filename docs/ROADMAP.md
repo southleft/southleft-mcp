@@ -2,7 +2,7 @@
 
 > **Status**: Implementation Phase
 > **Last Updated**: 2024-12-20
-> **Current Version**: Milestone 4 Complete
+> **Current Version**: Milestone 5 Complete
 
 ## Overview
 
@@ -16,7 +16,7 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 
 ### Upcoming Milestones
 - [x] **Milestone 4**: Real-World Smoke Test Workflows
-- [ ] **Milestone 5**: Asset Upload UX
+- [x] **Milestone 5**: Asset Upload UX
 - [ ] **Milestone 6**: Taxonomy & Term Matching Hardening
 - [ ] **Milestone 7**: SEO & Yoast Metadata Support
 - [ ] **Milestone 8**: Multi-Post-Type Templates
@@ -70,27 +70,27 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 
 | ID | Task | Description | Acceptance Criteria | Status |
 |----|------|-------------|---------------------|--------|
-| 5.1 | Document Asset Ingestion Flow | Define canonical flow from MCP client to WP Media Library | Flow diagram and specification | Not Started |
-| 5.1.1 | - MCP client attachment handling | How Claude Desktop attachments are received | Clear specification | Not Started |
-| 5.1.2 | - Base64/binary transfer protocol | How image data moves through MCP | Protocol documented | Not Started |
-| 5.1.3 | - WP Media Library upload process | How media is created in WordPress | API calls documented | Not Started |
-| 5.2 | Normalize Asset Input Types | Support 3 asset source types uniformly | All 3 types work identically | Not Started |
-| 5.2.1 | - MCP attachment source | `source: 'mcp-client-upload'` | Attachment → WP media ID | Not Started |
-| 5.2.2 | - URL source | `source: 'url'` | URL sideloaded → WP media ID | Not Started |
-| 5.2.3 | - Existing WP media ID | `source: 'wp-media-id'` | ID validated and used directly | Not Started |
-| 5.3 | Update Planner Media Plan | Ensure media_plan references real WP media IDs | media_plan has media_id field | Not Started |
-| 5.3.1 | - Add media_id to MediaPlacement type | Type update in types.ts | TypeScript compiles | Not Started |
-| 5.3.2 | - Populate media_id during plan creation | Upload/resolve media before planning | IDs available at plan time | Not Started |
-| 5.3.3 | - Use media_id in block generation | Image blocks reference correct media | Blocks have correct IDs | Not Started |
-| 5.4 | Featured Image Selection | Auto-select or prompt for featured image | Featured image set correctly | Not Started |
-| 5.4.1 | - Auto-selection heuristic | First image, largest image, or explicit flag | Heuristic documented | Not Started |
-| 5.4.2 | - Explicit user selection | Allow `featured: true` on asset | Flag respected | Not Started |
-| 5.4.3 | - Apply to post | Set featured_media on post creation | Featured image visible in WP | Not Started |
-| 5.5 | Alt Text & Caption Validation | Ensure all assets have metadata | No empty alt text | Not Started |
-| 5.5.1 | - Warn on missing alt text | Add validation warning | Warning in validation.warnings | Not Started |
-| 5.5.2 | - Generate suggested alt text | Use asset notes/caption if alt missing | Suggestion provided | Not Started |
-| 5.5.3 | - Apply metadata on upload | Alt, caption, description set | Metadata visible in WP | Not Started |
-| 5.6 | End-to-End Test | Attach 3 images in Claude, verify in WP | All images correct | Not Started |
+| 5.1 | Document Asset Ingestion Flow | Define canonical flow from MCP client to WP Media Library | Flow diagram and specification | Complete |
+| 5.1.1 | - MCP client attachment handling | How Claude Desktop attachments are received | Clear specification | Complete |
+| 5.1.2 | - Base64/binary transfer protocol | How image data moves through MCP | Protocol documented | Complete |
+| 5.1.3 | - WP Media Library upload process | How media is created in WordPress | API calls documented | Complete |
+| 5.2 | Normalize Asset Input Types | Support 3 asset source types uniformly | All 3 types work identically | Complete |
+| 5.2.1 | - MCP attachment source | `source: 'mcp-client-upload'` | Attachment → WP media ID | Complete |
+| 5.2.2 | - URL source | `source: 'url'` | URL sideloaded → WP media ID | Complete |
+| 5.2.3 | - Existing WP media ID | `source: 'wp-media-id'` | ID validated and used directly | Complete |
+| 5.3 | Update Planner Media Plan | Ensure media_plan references real WP media IDs | media_plan has media_id field | Complete |
+| 5.3.1 | - Add media_id to MediaPlacement type | Type update in types.ts | TypeScript compiles | Complete |
+| 5.3.2 | - Populate media_id during plan creation | Upload/resolve media before planning | IDs available at plan time | Complete |
+| 5.3.3 | - Use media_id in block generation | Image blocks reference correct media | Blocks have correct IDs | Complete |
+| 5.4 | Featured Image Selection | Auto-select or prompt for featured image | Featured image set correctly | Complete |
+| 5.4.1 | - Auto-selection heuristic | First image, largest image, or explicit flag | Heuristic documented | Complete |
+| 5.4.2 | - Explicit user selection | Allow `featured: true` on asset | Flag respected | Complete |
+| 5.4.3 | - Apply to post | Set featured_media on post creation | Featured image visible in WP | Complete |
+| 5.5 | Alt Text & Caption Validation | Ensure all assets have metadata | No empty alt text | Complete |
+| 5.5.1 | - Warn on missing alt text | Add validation warning | Warning in validation.warnings | Complete |
+| 5.5.2 | - Generate suggested alt text | Use asset notes/caption if alt missing | Suggestion provided | Complete |
+| 5.5.3 | - Apply metadata on upload | Alt, caption, description set | Metadata visible in WP | Complete |
+| 5.6 | End-to-End Test | Attach 3 images in Claude, verify in WP | All images correct | Complete |
 
 ---
 
@@ -283,14 +283,14 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 
 | Milestone | Tasks | Sub-tasks | Total Items | Status |
 |-----------|-------|-----------|-------------|--------|
-| M4: Smoke Tests | 7 | 16 | 23 | Not Started |
-| M5: Asset Upload | 6 | 15 | 21 | Not Started |
+| M4: Smoke Tests | 7 | 16 | 23 | Complete |
+| M5: Asset Upload | 6 | 15 | 21 | Complete |
 | M6: Taxonomy | 5 | 14 | 19 | Not Started |
 | M7: SEO/Yoast | 5 | 12 | 17 | Not Started |
 | M8: Multi-Template | 6 | 16 | 22 | Not Started |
 | M9: Safety | 6 | 17 | 23 | Not Started |
 | M10: Documentation | 7 | 18 | 25 | Not Started |
-| **TOTAL** | **42** | **108** | **150** | **0% Complete** |
+| **TOTAL** | **42** | **108** | **150** | **29% Complete** |
 
 ---
 

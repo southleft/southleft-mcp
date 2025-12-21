@@ -2054,22 +2054,23 @@ This tool does NOT write to WordPress. Use content_create_from_plan to execute.`
   );
 
   // ============================================
-  // CONTENT CREATE FROM PLAN (Milestone 3.5)
+  // CONTENT CREATE FROM PLAN (Milestone 3.5 + M5 Media)
   // ============================================
 
   server.tool(
     'content_create_from_plan',
-    `Execute a ContentPlan to create a WordPress post.
+    `Execute a ContentPlan to create a WordPress post with media handling.
 
 INPUT:
 - plan: The ContentPlan object from plan_compose_content
+- assets: Original assets array from PlannerInput (needed for media upload)
 - dry_run: true (default) = preview what would happen, false = actually create
 - status: "draft" (default) or "pending"
 
 OUTPUT (dry_run=true):
 - would_create: { post_type, title, status, block_count, acf_field_count }
 - taxonomy_operations: Terms that would be set/created
-- media_operations: Media that would be uploaded/attached
+- media_operations: Media that would be uploaded/attached (with source info)
 - validation: Any issues found
 
 OUTPUT (dry_run=false):
@@ -2077,6 +2078,8 @@ OUTPUT (dry_run=false):
 - post_id: Created post ID
 - wp_admin_edit_url: Link to edit in WP admin
 - public_preview_url: Preview link if available
+- attached_media: Array of { asset_index, media_id } for uploaded media
+- featured_media_id: The media ID set as featured image
 
 NOTE: Never creates with status "publish". Use content_set_status after review.`,
     {
@@ -2092,15 +2095,38 @@ NOTE: Never creates with status "publish". Use content_set_status after review.`
         validation: z.any(),
         extracted_facts: z.any(),
       }).describe('The ContentPlan object from plan_compose_content'),
+      assets: z.array(z.object({
+        source: z.enum(['mcp-client-upload', 'url', 'wp-media-id']),
+        source_value: z.string(),
+        type: z.enum(['image', 'video']),
+        caption: z.string().optional(),
+        notes: z.string().optional(),
+        alt_text: z.string().optional(),
+        featured: z.boolean().optional(),
+      })).optional().describe('Original assets array for media upload'),
       dry_run: z.boolean().optional().default(true).describe('Preview mode (default: true)'),
       status: z.enum(['draft', 'pending']).optional().default('draft').describe('Post status (default: draft)'),
     },
-    async ({ plan, dry_run, status }) => {
+    async ({ plan, assets, dry_run, status }) => {
       try {
         const wpClient = createWPClient();
+        const wpSiteUrl = wpClient.getSiteUrl();
 
         // Convert block tree to Gutenberg HTML
         const gutenbergHtml = serializeBlockTree(plan.block_tree);
+
+        // Build media operations preview
+        const mediaOperations = plan.media_plan.map((mp: MediaPlacement, idx: number) => {
+          const asset = assets?.[mp.asset_index];
+          return {
+            asset_index: mp.asset_index,
+            operation: mp.is_featured ? 'set_featured' as const : mp.usage === 'gallery' ? 'gallery' as const : 'upload' as const,
+            source_type: asset?.source || 'unknown',
+            source_value: asset?.source_value || 'unknown',
+            suggested_alt: mp.suggested_alt,
+            is_featured: mp.is_featured || false,
+          };
+        });
 
         if (dry_run) {
           // Build dry run result
@@ -2114,43 +2140,134 @@ NOTE: Never creates with status "publish". Use content_set_status after review.`
             },
             taxonomy_operations: Object.entries(plan.taxonomy_suggestions).map(([taxonomy, terms]) => ({
               taxonomy,
-              terms_to_set: (terms as import('../wordpress/types').TaxonomySuggestion[])?.map(t => t.term_name) || [],
-              new_terms_to_create: (terms as import('../wordpress/types').TaxonomySuggestion[])?.filter(t => t.is_new).map(t => t.term_name) || [],
+              terms_to_set: (terms as TaxonomySuggestion[])?.map(t => t.term_name) || [],
+              new_terms_to_create: (terms as TaxonomySuggestion[])?.filter(t => t.is_new).map(t => t.term_name) || [],
             })),
-            media_operations: plan.media_plan.map((mp: import('../wordpress/types').MediaPlacement) => ({
-              asset_index: mp.asset_index,
-              operation: mp.usage === 'featured' ? 'set_featured' as const : 'attach' as const,
-              source: mp.block_path,
-            })),
+            media_operations: mediaOperations,
             validation: plan.validation,
           };
 
           return { content: [{ type: 'text', text: JSON.stringify(dryRunResult, null, 2) }] };
         }
 
-        // Actually create the post
-        const wpSiteUrl = wpClient.getSiteUrl();
+        // ============================================
+        // LIVE EXECUTION: Create post with media
+        // ============================================
 
-        // Create the post
+        // Step 1: Upload/resolve all media assets first
+        const attachedMedia: { asset_index: number; media_id: number }[] = [];
+        let featuredMediaId: number | undefined;
+
+        if (assets && assets.length > 0) {
+          for (const mp of plan.media_plan as MediaPlacement[]) {
+            const asset = assets[mp.asset_index];
+            if (!asset) continue;
+
+            let mediaId: number | undefined;
+
+            try {
+              if (asset.source === 'wp-media-id') {
+                // Use existing media ID directly
+                mediaId = parseInt(asset.source_value, 10);
+                // Validate it exists
+                await wpClient.getMedia(mediaId);
+              } else if (asset.source === 'url') {
+                // Sideload from URL
+                const response = await fetch(asset.source_value);
+                if (!response.ok) {
+                  throw new Error(`Failed to fetch URL: ${response.status}`);
+                }
+                const blob = await response.blob();
+                const arrayBuffer = await blob.arrayBuffer();
+
+                // Extract filename from URL
+                const urlParts = asset.source_value.split('/');
+                let filename = urlParts[urlParts.length - 1].split('?')[0] || 'image.jpg';
+                if (!filename.includes('.')) {
+                  filename += '.jpg';
+                }
+
+                const uploaded = await wpClient.uploadMedia({
+                  file: arrayBuffer,
+                  filename,
+                  mime_type: blob.type || 'image/jpeg',
+                  title: mp.suggested_caption || mp.suggested_alt,
+                  alt_text: mp.suggested_alt,
+                  caption: mp.suggested_caption,
+                });
+                mediaId = uploaded.id;
+              } else if (asset.source === 'mcp-client-upload') {
+                // Base64 encoded data from MCP client
+                // source_value should be base64 or a reference
+                // For now, treat as base64 if it starts with data:
+                if (asset.source_value.startsWith('data:')) {
+                  const [header, base64Data] = asset.source_value.split(',');
+                  const mimeMatch = header.match(/data:([^;]+)/);
+                  const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+                  const binaryString = atob(base64Data);
+                  const bytes = new Uint8Array(binaryString.length);
+                  for (let i = 0; i < binaryString.length; i++) {
+                    bytes[i] = binaryString.charCodeAt(i);
+                  }
+
+                  const ext = mimeType.split('/')[1] || 'jpg';
+                  const filename = `upload-${Date.now()}.${ext}`;
+
+                  const uploaded = await wpClient.uploadMedia({
+                    file: bytes.buffer,
+                    filename,
+                    mime_type: mimeType,
+                    title: mp.suggested_caption || mp.suggested_alt,
+                    alt_text: mp.suggested_alt,
+                    caption: mp.suggested_caption,
+                  });
+                  mediaId = uploaded.id;
+                }
+              }
+
+              if (mediaId) {
+                attachedMedia.push({ asset_index: mp.asset_index, media_id: mediaId });
+
+                if (mp.is_featured) {
+                  featuredMediaId = mediaId;
+                }
+              }
+            } catch (error) {
+              // Log but continue - don't fail the whole operation for one media item
+              console.error(`Failed to process asset ${mp.asset_index}:`, error);
+            }
+          }
+        }
+
+        // Step 2: Create the post
         const post = await wpClient.createPost(plan.post_type, {
           title: plan.title,
           content: gutenbergHtml,
           status: status || 'draft',
           slug: plan.slug,
           acf: plan.acf_payload,
+          featured_media: featuredMediaId,
         });
 
-        // Set taxonomy terms
+        // Step 3: Attach media to post
+        for (const am of attachedMedia) {
+          try {
+            await wpClient.attachMedia(am.media_id, post.id);
+          } catch {
+            // Ignore attachment errors
+          }
+        }
+
+        // Step 4: Set taxonomy terms
         const createdTerms: { taxonomy: string; term_id: number; term_name: string }[] = [];
         for (const [taxonomy, terms] of Object.entries(plan.taxonomy_suggestions)) {
           if (!terms || !Array.isArray(terms) || terms.length === 0) continue;
 
           const termIds: number[] = [];
-          for (const term of terms as import('../wordpress/types').TaxonomySuggestion[]) {
+          for (const term of terms as TaxonomySuggestion[]) {
             if (term.term_id) {
               termIds.push(term.term_id);
             } else if (term.is_new) {
-              // Create new term
               try {
                 const newTerm = await wpClient.createTerm(taxonomy, {
                   name: term.term_name,
@@ -2181,7 +2298,7 @@ NOTE: Never creates with status "publish". Use content_set_status after review.`
           wp_admin_edit_url: `${wpSiteUrl}/wp-admin/post.php?post=${post.id}&action=edit`,
           public_preview_url: post.link,
           created_terms: createdTerms,
-          attached_media: [],
+          attached_media: attachedMedia,
         };
 
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
@@ -2592,7 +2709,7 @@ async function buildTaxonomySuggestions(
 }
 
 /**
- * Build media placement plan
+ * Build media placement plan with featured image selection and alt text validation
  */
 function buildMediaPlan(
   assets: PlannerAsset[],
@@ -2610,26 +2727,47 @@ function buildMediaPlan(
     }
   }
 
-  // First image could be featured
-  let hasFeatured = false;
+  // Determine featured image:
+  // 1. First check for explicit featured: true flag
+  // 2. Fall back to first image asset
+  let featuredAssetIndex = -1;
+  const explicitFeatured = assets.findIndex(a => a.featured === true && a.type === 'image');
+  if (explicitFeatured >= 0) {
+    featuredAssetIndex = explicitFeatured;
+  } else {
+    const firstImage = assets.findIndex(a => a.type === 'image');
+    if (firstImage >= 0) {
+      featuredAssetIndex = firstImage;
+    }
+  }
 
   for (let i = 0; i < assets.length; i++) {
     const asset = assets[i];
+    const isFeatured = i === featuredAssetIndex;
 
     // Determine usage
     let usage: 'inline' | 'gallery' | 'featured' = 'inline';
-    if (!hasFeatured && asset.type === 'image' && i === 0) {
+    if (isFeatured) {
       usage = 'featured';
-      hasFeatured = true;
-    } else if (asset.type === 'image' && assets.filter(a => a.type === 'image').length > 1) {
+    } else if (asset.type === 'image' && assets.filter(a => a.type === 'image').length > 2) {
       usage = 'gallery';
     }
 
-    // Generate alt text suggestion
-    let suggestedAlt = asset.caption || asset.notes || '';
+    // Determine alt text: explicit > caption > notes > generated
+    let suggestedAlt = asset.alt_text || asset.caption || asset.notes || '';
+    const hasExplicitAlt = !!asset.alt_text;
+
     if (!suggestedAlt) {
       suggestedAlt = `Project ${asset.type} ${i + 1}`;
-      validation.confidence_notes.push(`Asset ${i} has no caption/notes - generated generic alt text`);
+      validation.warnings.push({
+        code: 'MISSING_ALT_TEXT',
+        message: `Asset ${i} has no alt text, caption, or notes - using generic alt`,
+        field: `assets[${i}]`,
+        suggestion: 'Add alt_text, caption, or notes to the asset for better accessibility',
+      });
+    } else if (!hasExplicitAlt && !asset.caption) {
+      // Alt was derived from notes only - add confidence note
+      validation.confidence_notes.push(`Asset ${i} alt text derived from notes field`);
     }
 
     placements.push({
@@ -2638,6 +2776,7 @@ function buildMediaPlan(
       usage,
       suggested_alt: suggestedAlt,
       suggested_caption: asset.caption || '',
+      is_featured: isFeatured,
     });
   }
 
