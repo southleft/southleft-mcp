@@ -325,6 +325,55 @@ export interface PlannerAsset {
   featured?: boolean; // If true, use as featured image for the post
 }
 
+// ============================================
+// SEO METADATA TYPES (Milestone 7)
+// ============================================
+
+/**
+ * SEO metadata for posts.
+ * Compatible with Yoast SEO meta fields.
+ */
+export interface SEOMetadata {
+  /** SEO title (max 60 chars recommended) */
+  meta_title: string;
+  /** Meta description (max 160 chars recommended) */
+  meta_description: string;
+  /** Focus keyword for SEO analysis */
+  focus_keyword?: string;
+  /** OpenGraph image ID (typically the featured image) */
+  og_image_id?: number;
+  /** Canonical URL override (optional) */
+  canonical_url?: string;
+  /** Whether this content should be indexed */
+  robots_index?: boolean;
+  /** Whether links should be followed */
+  robots_follow?: boolean;
+}
+
+/**
+ * SEO validation result
+ */
+export interface SEOValidation {
+  title_length: number;
+  title_status: 'good' | 'too_short' | 'too_long';
+  description_length: number;
+  description_status: 'good' | 'too_short' | 'too_long';
+  has_focus_keyword: boolean;
+  has_og_image: boolean;
+}
+
+/**
+ * SEO character limits (Yoast recommendations)
+ */
+export const SEO_LIMITS = {
+  TITLE_MIN: 30,
+  TITLE_MAX: 60,
+  TITLE_OPTIMAL: 55,
+  DESCRIPTION_MIN: 120,
+  DESCRIPTION_MAX: 160,
+  DESCRIPTION_OPTIMAL: 155,
+} as const;
+
 /**
  * The output Plan object from plan_compose_content.
  * This is a deterministic, validated plan ready for content_create_from_plan.
@@ -350,6 +399,12 @@ export interface ContentPlan {
 
   // Media placement plan
   media_plan: MediaPlacement[];
+
+  // SEO metadata (Milestone 7)
+  seo_metadata: SEOMetadata;
+
+  // SEO validation status
+  seo_validation: SEOValidation;
 
   // Validation results
   validation: PlanValidation;
@@ -524,6 +579,14 @@ export interface PlanDryRunResult {
     operation: 'upload' | 'attach' | 'set_featured';
     source: string;
   }[];
+  seo_operations?: {
+    meta_title: string;
+    meta_description: string;
+    title_length: number;
+    description_length: number;
+    has_og_image: boolean;
+    warnings: string[];
+  };
   validation: PlanValidation;
 }
 

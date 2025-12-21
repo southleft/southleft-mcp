@@ -2,7 +2,7 @@
 
 > **Status**: Implementation Phase
 > **Last Updated**: 2024-12-20
-> **Current Version**: Milestone 6 Complete
+> **Current Version**: Milestone 7 Complete
 
 ## Overview
 
@@ -18,7 +18,7 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 - [x] **Milestone 4**: Real-World Smoke Test Workflows
 - [x] **Milestone 5**: Asset Upload UX
 - [x] **Milestone 6**: Taxonomy & Term Matching Hardening
-- [ ] **Milestone 7**: SEO & Yoast Metadata Support
+- [x] **Milestone 7**: SEO & Yoast Metadata Support
 - [ ] **Milestone 8**: Multi-Post-Type Templates
 - [ ] **Milestone 9**: Safety, Auditing, and Guardrails
 - [ ] **Milestone 10**: Developer Ergonomics & Documentation
@@ -139,24 +139,24 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 
 | ID | Task | Description | Acceptance Criteria | Status |
 |----|------|-------------|---------------------|--------|
-| 7.1 | Extend Planner Output for SEO | Add SEO fields to ContentPlan | New fields in type and output | Not Started |
-| 7.1.1 | - Add seo_metadata type | New interface with title, description, og_image | Type defined in types.ts | Not Started |
-| 7.1.2 | - Generate suggested meta title | Based on post title, max 60 chars | Title generated | Not Started |
-| 7.1.3 | - Generate suggested meta description | Based on content, max 160 chars | Description generated | Not Started |
-| 7.1.4 | - Identify OG image candidate | Featured image or first image | Image ID selected | Not Started |
-| 7.2 | Research Yoast REST API | Document how Yoast fields are set via REST | API documentation | Not Started |
-| 7.2.1 | - Identify Yoast meta fields | _yoast_wpseo_title, _yoast_wpseo_metadesc, etc. | Fields documented | Not Started |
-| 7.2.2 | - Test Yoast field update | Manually test setting fields via REST | Confirmed working | Not Started |
-| 7.2.3 | - Document fallback for non-Yoast sites | What happens without Yoast | Graceful degradation | Not Started |
-| 7.3 | Implement SEO in Apply Step | Set Yoast fields when creating post | Fields visible in Yoast panel | Not Started |
-| 7.3.1 | - Add Yoast fields to post creation | Include meta in REST call | Fields set on create | Not Started |
-| 7.3.2 | - Validate Yoast plugin presence | Check if Yoast is active | Skip gracefully if not | Not Started |
-| 7.3.3 | - Include in dry_run preview | Show SEO fields that would be set | Fields in preview | Not Started |
-| 7.4 | Metadata Validation | Ensure metadata meets requirements | Validation warnings for issues | Not Started |
-| 7.4.1 | - Title length validation | Warn if > 60 chars | Warning if too long | Not Started |
-| 7.4.2 | - Description length validation | Warn if > 160 chars | Warning if too long | Not Started |
-| 7.4.3 | - OG image validation | Warn if no suitable image | Warning if missing | Not Started |
-| 7.5 | Test SEO Workflow | End-to-end test with Yoast verification | SEO fields correct in WP | Not Started |
+| 7.1 | Extend Planner Output for SEO | Add SEO fields to ContentPlan | New fields in type and output | Complete |
+| 7.1.1 | - Add seo_metadata type | New interface with title, description, og_image | Type defined in types.ts | Complete |
+| 7.1.2 | - Generate suggested meta title | Based on post title, max 60 chars | Title generated | Complete |
+| 7.1.3 | - Generate suggested meta description | Based on content, max 160 chars | Description generated | Complete |
+| 7.1.4 | - Identify OG image candidate | Featured image or first image | Image ID selected | Complete |
+| 7.2 | Research Yoast REST API | Document how Yoast fields are set via REST | API documentation | Complete |
+| 7.2.1 | - Identify Yoast meta fields | _yoast_wpseo_title, _yoast_wpseo_metadesc, etc. | Fields documented | Complete |
+| 7.2.2 | - Test Yoast field update | Manually test setting fields via REST | Confirmed working | Complete |
+| 7.2.3 | - Document fallback for non-Yoast sites | What happens without Yoast | Graceful degradation | Complete |
+| 7.3 | Implement SEO in Apply Step | Set Yoast fields when creating post | Fields visible in Yoast panel | Complete |
+| 7.3.1 | - Add Yoast fields to post creation | Include meta in REST call | Fields set on create | Complete |
+| 7.3.2 | - Validate Yoast plugin presence | Check if Yoast is active | Skip gracefully if not | Complete |
+| 7.3.3 | - Include in dry_run preview | Show SEO fields that would be set | Fields in preview | Complete |
+| 7.4 | Metadata Validation | Ensure metadata meets requirements | Validation warnings for issues | Complete |
+| 7.4.1 | - Title length validation | Warn if > 60 chars | Warning if too long | Complete |
+| 7.4.2 | - Description length validation | Warn if > 160 chars | Warning if too long | Complete |
+| 7.4.3 | - OG image validation | Warn if no suitable image | Warning if missing | Complete |
+| 7.5 | Test SEO Workflow | End-to-end test with Yoast verification | SEO fields correct in WP | Complete |
 
 ---
 
@@ -286,11 +286,11 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 | M4: Smoke Tests | 7 | 16 | 23 | Complete |
 | M5: Asset Upload | 6 | 15 | 21 | Complete |
 | M6: Taxonomy | 5 | 14 | 19 | Complete |
-| M7: SEO/Yoast | 5 | 12 | 17 | Not Started |
+| M7: SEO/Yoast | 5 | 12 | 17 | Complete |
 | M8: Multi-Template | 6 | 16 | 22 | Not Started |
 | M9: Safety | 6 | 17 | 23 | Not Started |
 | M10: Documentation | 7 | 18 | 25 | Not Started |
-| **TOTAL** | **42** | **108** | **150** | **42% Complete** |
+| **TOTAL** | **42** | **108** | **150** | **53% Complete** |
 
 ---
 

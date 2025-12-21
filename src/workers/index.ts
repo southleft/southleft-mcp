@@ -16,6 +16,7 @@ import {
   PLANNER_BLOCK_ALLOWLIST_V1,
   PLANNER_BLOCK_DENYLIST,
   PROJECT_TEMPLATE_V1,
+  SEO_LIMITS,
   type SerializedBlock,
   type ExtractedFacts,
   type PlanValidation,
@@ -24,6 +25,8 @@ import {
   type TaxonomySuggestion,
   type PlannerAsset,
   type WPACFResponse,
+  type SEOMetadata,
+  type SEOValidation,
 } from '../wordpress/types.js';
 import { loadWorkersConfig } from './config.js';
 import { KVSessionStore } from './kv-session-store.js';
@@ -2031,6 +2034,18 @@ This tool does NOT write to WordPress. Use content_create_from_plan to execute.`
           }
         }
 
+        // Get featured media ID from media plan (for SEO OG image)
+        const featuredPlacement = mediaPlan.find(p => p.is_featured);
+        const featuredMediaId = featuredPlacement?.media_id;
+
+        // Build SEO metadata (Milestone 7)
+        const { metadata: seoMetadata, seoValidation } = buildSEOMetadata(
+          title,
+          extractedFacts,
+          featuredMediaId,
+          validation
+        );
+
         // Set validation status
         validation.is_valid = validation.errors.length === 0;
 
@@ -2044,6 +2059,8 @@ This tool does NOT write to WordPress. Use content_create_from_plan to execute.`
           acf_payload: acfPayload,
           taxonomy_suggestions: taxonomySuggestions,
           media_plan: mediaPlan,
+          seo_metadata: seoMetadata,
+          seo_validation: seoValidation,
           validation,
           extracted_facts: extractedFacts,
         };
@@ -2134,6 +2151,11 @@ NOTE: Never creates with status "publish". Use content_set_status after review.`
         });
 
         if (dry_run) {
+          // Build SEO warnings list
+          const seoWarnings: string[] = plan.validation.warnings
+            .filter(w => w.code.startsWith('SEO_'))
+            .map(w => w.message);
+
           // Build dry run result
           const dryRunResult: import('../wordpress/types').PlanDryRunResult = {
             would_create: {
@@ -2149,6 +2171,14 @@ NOTE: Never creates with status "publish". Use content_set_status after review.`
               new_terms_to_create: (terms as TaxonomySuggestion[])?.filter(t => t.is_new).map(t => t.term_name) || [],
             })),
             media_operations: mediaOperations,
+            seo_operations: plan.seo_metadata ? {
+              meta_title: plan.seo_metadata.meta_title,
+              meta_description: plan.seo_metadata.meta_description,
+              title_length: plan.seo_validation.title_length,
+              description_length: plan.seo_validation.description_length,
+              has_og_image: plan.seo_validation.has_og_image,
+              warnings: seoWarnings,
+            } : undefined,
             validation: plan.validation,
           };
 
@@ -2292,6 +2322,35 @@ NOTE: Never creates with status "publish". Use content_set_status after review.`
             } catch {
               // Skip if setting terms fails
             }
+          }
+        }
+
+        // Step 5: Set Yoast SEO metadata (Milestone 7)
+        if (plan.seo_metadata) {
+          try {
+            // Update post meta with Yoast SEO fields
+            const seoMeta: Record<string, unknown> = {
+              _yoast_wpseo_title: plan.seo_metadata.meta_title,
+              _yoast_wpseo_metadesc: plan.seo_metadata.meta_description,
+            };
+            if (plan.seo_metadata.focus_keyword) {
+              seoMeta._yoast_wpseo_focuskw = plan.seo_metadata.focus_keyword;
+            }
+            if (plan.seo_metadata.canonical_url) {
+              seoMeta._yoast_wpseo_canonical = plan.seo_metadata.canonical_url;
+            }
+            // Robots meta
+            if (plan.seo_metadata.robots_index === false) {
+              seoMeta._yoast_wpseo_meta_robots_noindex = '1';
+            }
+            if (plan.seo_metadata.robots_follow === false) {
+              seoMeta._yoast_wpseo_meta_robots_nofollow = '1';
+            }
+
+            // Update post with SEO meta
+            await wpClient.updatePost(plan.post_type, post.id, { meta: seoMeta });
+          } catch {
+            // SEO metadata update failed - not critical, continue
           }
         }
 
@@ -2791,6 +2850,113 @@ function buildMediaPlan(
   }
 
   return placements;
+}
+
+/**
+ * Build SEO metadata from content plan data (Milestone 7).
+ * Generates meta title, description, and validates lengths.
+ */
+function buildSEOMetadata(
+  title: string,
+  facts: ExtractedFacts,
+  featuredMediaId: number | undefined,
+  validation: PlanValidation
+): { metadata: SEOMetadata; seoValidation: SEOValidation } {
+  // Generate meta title (use post title, truncate if needed)
+  let metaTitle = title;
+  if (metaTitle.length > SEO_LIMITS.TITLE_MAX) {
+    metaTitle = metaTitle.substring(0, SEO_LIMITS.TITLE_MAX - 3) + '...';
+  }
+
+  // Generate meta description from problem + approach
+  let metaDescription = '';
+  if (facts.problem) {
+    metaDescription = facts.problem;
+  }
+  if (facts.approach && metaDescription.length + facts.approach.length + 2 < SEO_LIMITS.DESCRIPTION_MAX) {
+    metaDescription = metaDescription ? `${metaDescription}. ${facts.approach}` : facts.approach;
+  }
+  // Add outcomes summary if space allows
+  if (facts.outcomes.length > 0 && metaDescription.length < SEO_LIMITS.DESCRIPTION_MIN) {
+    const outcomeSummary = `Key results: ${facts.outcomes[0]}`;
+    if (metaDescription.length + outcomeSummary.length + 2 < SEO_LIMITS.DESCRIPTION_MAX) {
+      metaDescription = metaDescription ? `${metaDescription}. ${outcomeSummary}` : outcomeSummary;
+    }
+  }
+  // Truncate if still too long
+  if (metaDescription.length > SEO_LIMITS.DESCRIPTION_MAX) {
+    metaDescription = metaDescription.substring(0, SEO_LIMITS.DESCRIPTION_MAX - 3) + '...';
+  }
+
+  // Determine title status
+  let titleStatus: SEOValidation['title_status'] = 'good';
+  if (title.length < SEO_LIMITS.TITLE_MIN) {
+    titleStatus = 'too_short';
+    validation.warnings.push({
+      code: 'SEO_TITLE_TOO_SHORT',
+      message: `SEO title is ${title.length} chars, recommended minimum is ${SEO_LIMITS.TITLE_MIN}`,
+      field: 'seo_metadata.meta_title',
+      suggestion: 'Consider adding more descriptive words to the title',
+    });
+  } else if (title.length > SEO_LIMITS.TITLE_MAX) {
+    titleStatus = 'too_long';
+    validation.warnings.push({
+      code: 'SEO_TITLE_TOO_LONG',
+      message: `SEO title is ${title.length} chars, recommended maximum is ${SEO_LIMITS.TITLE_MAX}`,
+      field: 'seo_metadata.meta_title',
+      suggestion: 'Title will be truncated in search results',
+    });
+  }
+
+  // Determine description status
+  let descriptionStatus: SEOValidation['description_status'] = 'good';
+  if (metaDescription.length < SEO_LIMITS.DESCRIPTION_MIN) {
+    descriptionStatus = 'too_short';
+    validation.warnings.push({
+      code: 'SEO_DESCRIPTION_TOO_SHORT',
+      message: `Meta description is ${metaDescription.length} chars, recommended minimum is ${SEO_LIMITS.DESCRIPTION_MIN}`,
+      field: 'seo_metadata.meta_description',
+      suggestion: 'Add more detail to improve search result snippets',
+    });
+  } else if (metaDescription.length > SEO_LIMITS.DESCRIPTION_MAX) {
+    descriptionStatus = 'too_long';
+    validation.warnings.push({
+      code: 'SEO_DESCRIPTION_TOO_LONG',
+      message: `Meta description is ${metaDescription.length} chars, recommended maximum is ${SEO_LIMITS.DESCRIPTION_MAX}`,
+      field: 'seo_metadata.meta_description',
+      suggestion: 'Description will be truncated in search results',
+    });
+  }
+
+  // Check for OG image
+  const hasOgImage = featuredMediaId !== undefined && featuredMediaId > 0;
+  if (!hasOgImage) {
+    validation.warnings.push({
+      code: 'SEO_NO_OG_IMAGE',
+      message: 'No OpenGraph image set - social shares may lack visual appeal',
+      field: 'seo_metadata.og_image_id',
+      suggestion: 'Add a featured image for better social media sharing',
+    });
+  }
+
+  const metadata: SEOMetadata = {
+    meta_title: metaTitle,
+    meta_description: metaDescription,
+    og_image_id: featuredMediaId,
+    robots_index: true,
+    robots_follow: true,
+  };
+
+  const seoValidation: SEOValidation = {
+    title_length: title.length,
+    title_status: titleStatus,
+    description_length: metaDescription.length,
+    description_status: descriptionStatus,
+    has_focus_keyword: false,
+    has_og_image: hasOgImage,
+  };
+
+  return { metadata, seoValidation };
 }
 
 /**
