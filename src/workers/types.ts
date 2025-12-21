@@ -15,6 +15,12 @@ export interface Env {
 
   // Secrets
   SESSION_SECRET: string;
+
+  // Environment URL presets (secrets - set via wrangler secret put)
+  WP_LOCAL_URL?: string;    // e.g., https://southleft.lndo.site
+  WP_DEV_URL?: string;      // e.g., https://dev-southleft.pantheonsite.io
+  WP_TEST_URL?: string;     // e.g., https://test-southleft.pantheonsite.io
+  WP_LIVE_URL?: string;     // e.g., https://live-southleft.pantheonsite.io
 }
 
 export interface WorkerContext {

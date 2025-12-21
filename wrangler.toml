@@ -5,6 +5,11 @@ account_id = "4718d49e576512c578ff94c6b1ba7d3f"
 compatibility_date = "2024-12-01"
 compatibility_flags = ["nodejs_compat"]
 
+# Custom domain routing
+[[routes]]
+pattern = "sl-mcp.southleft.com"
+custom_domain = true
+
 # KV Namespaces for session storage
 [[kv_namespaces]]
 binding = "SESSIONS"
@@ -22,6 +27,12 @@ WP_SITE_URL = ""
 # Secrets (set via: wrangler secret put SECRET_NAME)
 # - SESSION_SECRET
 # - WP_APP_PASSWORD (stored per-session in KV, not global)
+#
+# Environment URL presets (optional - for environment switching):
+# - WP_LOCAL_URL (e.g., https://southleft.lndo.site)
+# - WP_DEV_URL (e.g., https://dev-southleft.pantheonsite.io)
+# - WP_TEST_URL (e.g., https://test-southleft.pantheonsite.io)
+# - WP_LIVE_URL (e.g., https://live-southleft.pantheonsite.io)
 
 # Development environment (uses preview_id automatically with wrangler dev)
 [env.dev]

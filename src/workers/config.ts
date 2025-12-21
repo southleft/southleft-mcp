@@ -22,6 +22,8 @@ export interface Config {
     name: string;
     version: string;
   };
+  // Raw env for accessing environment URL presets
+  env: Env;
 }
 
 export function loadWorkersConfig(env: Env, request: Request): Config {
@@ -46,6 +48,7 @@ export function loadWorkersConfig(env: Env, request: Request): Config {
       name: 'southleft-mcp',
       version: '0.1.0',
     },
+    env,
   };
 }
 

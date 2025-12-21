@@ -2,14 +2,29 @@
 
 A remote MCP (Model Context Protocol) server running on Cloudflare Workers for AI-assisted WordPress content authoring.
 
+## Current Status: Milestone 1 (READ-ONLY)
+
+This MCP currently provides **read-only** access to WordPress content and schema. Write capabilities (create, update, delete) will be added in Milestone 2.
+
 ## Overview
 
 This MCP server enables Claude and other AI assistants to:
 - Discover WordPress post types, Gutenberg blocks, and ACF schemas
 - Read and search WordPress content
+- View authoring templates
+
+**Coming in Milestone 2:**
 - Create and update drafts (with dry_run support)
 - Upload and attach media
-- Plan content from transcripts and notes
+- Manage taxonomies (categories, tags)
+
+## Technical Implementation
+
+- **MCP SDK**: Uses `@modelcontextprotocol/sdk` with `WebStandardStreamableHTTPServerTransport`
+- **Protocol**: MCP Streamable HTTP Transport (stateless per-request)
+- **Runtime**: Cloudflare Workers with KV session storage
+- **Framework**: Hono for HTTP routing
+- **Auth**: OAuth 2.0 with PKCE for Claude Desktop; Basic Auth passthrough to WordPress
 
 ## Quick Start
 
@@ -60,61 +75,80 @@ wrangler secret put SESSION_SECRET
 npm run deploy
 ```
 
-## Connecting WordPress
+## Connecting from Claude Desktop
 
-1. Navigate to the MCP server's `/connect` endpoint
-2. Enter your WordPress site URL
-3. Generate an App Password in WordPress (Users → Profile → Application Passwords)
-4. Enter your username and app password
-5. The returned session ID is your Bearer token for MCP requests
+1. In Claude Desktop settings, add a new MCP connector
+2. Set the URL to `https://your-worker.workers.dev/mcp`
+3. The OAuth flow will authenticate you with your WordPress credentials
 
-## MCP Tools
+## MCP Tools (Current)
 
 ### Health & Status
-- `health` - Get server status and connection info
+- `health` - Get server status, connection info, and WordPress site details
 
-### Schema Discovery (Milestone 2)
-- `schema_get_post_types` - List WordPress post types
-- `schema_get_blocks` - List Gutenberg blocks
-- `schema_get_acf_schema` - Get ACF fields for a post type
-- `schema_get_templates` - Get authoring templates
+### Schema Discovery
+- `schema_get_post_types` - List all WordPress post types with their capabilities
+- `schema_get_blocks` - List available Gutenberg blocks
+- `schema_get_acf_schema` - Get ACF field groups for a post type
+- `schema_get_templates` - Get authoring templates for content creation guidance
 
-### Content (Milestone 2+)
-- `content_get_post` - Get post by ID/slug
-- `content_search_posts` - Search posts
+### Content (Read-Only)
+- `content_get_post` - Get a single post by ID or slug
+- `content_search_posts` - Search posts with filters (post_type, status, per_page, page, search, order_by)
 
 ## Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                        Claude / MCP Client                       │
+│                     Claude Desktop / AI Client                   │
+│                    (MCP Streamable HTTP Client)                  │
 └─────────────────────────────────────────────────────────────────┘
                                 │
-                                ▼
+                                ▼ OAuth 2.0 + MCP over HTTPS
 ┌─────────────────────────────────────────────────────────────────┐
 │              Cloudflare Worker (southleft-mcp)                   │
 │  ┌─────────────────────────────────────────────────────────────┐│
+│  │ MCP SDK Transport                                            ││
+│  │ - WebStandardStreamableHTTPServerTransport                   ││
+│  │ - McpServer with tool registration                           ││
+│  └─────────────────────────────────────────────────────────────┘│
+│  ┌─────────────────────────────────────────────────────────────┐│
 │  │ Hono Router                                                  ││
-│  │ - /mcp (MCP transport)                                       ││
-│  │ - /connect (WordPress auth)                                  ││
-│  │ - /.well-known/* (OAuth discovery)                          ││
+│  │ - /mcp (MCP transport endpoint)                              ││
+│  │ - /connect (WordPress credential entry)                      ││
+│  │ - /.well-known/* (OAuth & MCP discovery)                     ││
+│  │ - /authorize, /token, /register (OAuth endpoints)            ││
 │  └─────────────────────────────────────────────────────────────┘│
 │  ┌─────────────────────────────────────────────────────────────┐│
 │  │ Session Store (Cloudflare KV)                                ││
+│  │ - OAuth sessions and tokens                                  ││
+│  │ - WordPress credentials (encrypted)                          ││
 │  └─────────────────────────────────────────────────────────────┘│
 └─────────────────────────────────────────────────────────────────┘
                                 │
-                                ▼
+                                ▼ WordPress REST API (Basic Auth)
 ┌─────────────────────────────────────────────────────────────────┐
 │                        WordPress Site                            │
 │  ┌─────────────────────────────────────────────────────────────┐│
-│  │ WP REST API (/wp-json/wp/v2/*)                              ││
+│  │ WP REST API (/wp-json/wp/v2/*)                               ││
+│  │ - Posts, Pages, Media, Taxonomies                            ││
 │  └─────────────────────────────────────────────────────────────┘│
 │  ┌─────────────────────────────────────────────────────────────┐│
-│  │ Schema Plugin (/wp-json/southleft/v1/schema/*)              ││
+│  │ ACF REST API (/wp-json/acf/v3/*)                             ││
+│  │ - Field groups and schemas                                   ││
+│  └─────────────────────────────────────────────────────────────┘│
+│  ┌─────────────────────────────────────────────────────────────┐│
+│  │ Schema Plugin (/wp-json/southleft/v1/schema/*)               ││
+│  │ - Block definitions, templates                               ││
 │  └─────────────────────────────────────────────────────────────┘│
 └─────────────────────────────────────────────────────────────────┘
 ```
+
+## Roadmap
+
+- [x] **Milestone 1**: MCP connection with read-only tools
+- [ ] **Milestone 2**: Write capabilities (create, update, delete posts; media; taxonomies)
+- [ ] **Milestone 3**: Content planner tool for AI-assisted authoring
 
 ## License
 
