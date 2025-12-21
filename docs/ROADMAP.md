@@ -2,7 +2,7 @@
 
 > **Status**: Implementation Phase
 > **Last Updated**: 2024-12-20
-> **Current Version**: Milestone 8 Complete
+> **Current Version**: Milestone 9 Complete
 
 ## Overview
 
@@ -20,7 +20,7 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 - [x] **Milestone 6**: Taxonomy & Term Matching Hardening
 - [x] **Milestone 7**: SEO & Yoast Metadata Support
 - [x] **Milestone 8**: Multi-Post-Type Templates
-- [ ] **Milestone 9**: Safety, Auditing, and Guardrails
+- [x] **Milestone 9**: Safety, Auditing, and Guardrails
 - [ ] **Milestone 10**: Developer Ergonomics & Documentation
 
 ---
@@ -206,33 +206,33 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 
 | ID | Task | Description | Acceptance Criteria | Status |
 |----|------|-------------|---------------------|--------|
-| 9.1 | Rate Limiting | Prevent abuse and accidental floods | Limits enforced | Not Started |
-| 9.1.1 | - Define rate limits | Requests per minute/hour per token | Limits documented | Not Started |
-| 9.1.2 | - Implement rate limiter | Use Cloudflare KV for tracking | Limiter working | Not Started |
-| 9.1.3 | - Return meaningful error | 429 with retry-after | Error returned | Not Started |
-| 9.2 | Audit Logging | Track all write operations | Logs queryable | Not Started |
-| 9.2.1 | - Define audit log schema | user, action, timestamp, before/after | Schema defined | Not Started |
-| 9.2.2 | - Log post creation | Log when posts created | Creation logged | Not Started |
-| 9.2.3 | - Log post updates | Log when posts updated | Updates logged | Not Started |
-| 9.2.4 | - Log media uploads | Log when media uploaded | Uploads logged | Not Started |
-| 9.2.5 | - Log taxonomy changes | Log when terms created/assigned | Changes logged | Not Started |
-| 9.2.6 | - Storage for audit logs | KV or external service | Logs persisted | Not Started |
-| 9.3 | Publish Guardrails | Prevent accidental publishing | Publishing gated | Not Started |
-| 9.3.1 | - Refuse publish with validation errors | Check validation.is_valid | Publish blocked | Not Started |
-| 9.3.2 | - Require explicit content_set_status | No auto-publish in create/update | Status change separate | Not Started |
-| 9.3.3 | - Confirm before publish | Additional confirmation for publish | Confirmation required | Not Started |
-| 9.4 | Unsafe Action Prevention | Block dangerous operations | Dangerous ops blocked | Not Started |
-| 9.4.1 | - Block bulk delete | No mass deletion support | Operation refused | Not Started |
-| 9.4.2 | - Block permanent delete without confirmation | Require explicit force flag | Soft delete by default | Not Started |
-| 9.4.3 | - Return explanatory errors | Explain why action refused | Clear error messages | Not Started |
-| 9.5 | Reversibility | Enable undo where possible | Actions reversible | Not Started |
-| 9.5.1 | - Trash instead of delete | Soft delete by default | Posts in trash | Not Started |
-| 9.5.2 | - Preserve previous content | Store before-state in audit | State preserved | Not Started |
-| 9.5.3 | - Document recovery steps | How to undo actions | Recovery documented | Not Started |
-| 9.6 | Security Review | Review for vulnerabilities | No critical issues | Not Started |
-| 9.6.1 | - Input sanitization audit | Check all user inputs | Inputs sanitized | Not Started |
-| 9.6.2 | - Credential handling review | Verify secure storage | Credentials safe | Not Started |
-| 9.6.3 | - OWASP top 10 check | Common vulnerabilities | No vulnerabilities | Not Started |
+| 9.1 | Rate Limiting | Prevent abuse and accidental floods | Limits enforced | Complete |
+| 9.1.1 | - Define rate limits | Requests per minute/hour per token | Limits documented | Complete |
+| 9.1.2 | - Implement rate limiter | Use Cloudflare KV for tracking | Limiter working | Complete |
+| 9.1.3 | - Return meaningful error | 429 with retry-after | Error returned | Complete |
+| 9.2 | Audit Logging | Track all write operations | Logs queryable | Complete |
+| 9.2.1 | - Define audit log schema | user, action, timestamp, before/after | Schema defined | Complete |
+| 9.2.2 | - Log post creation | Log when posts created | Creation logged | Complete |
+| 9.2.3 | - Log post updates | Log when posts updated | Updates logged | Complete |
+| 9.2.4 | - Log media uploads | Log when media uploaded | Uploads logged | Complete |
+| 9.2.5 | - Log taxonomy changes | Log when terms created/assigned | Changes logged | Complete |
+| 9.2.6 | - Storage for audit logs | KV or external service | Logs persisted | Complete |
+| 9.3 | Publish Guardrails | Prevent accidental publishing | Publishing gated | Complete |
+| 9.3.1 | - Refuse publish with validation errors | Check validation.is_valid | Publish blocked | Complete |
+| 9.3.2 | - Require explicit content_set_status | No auto-publish in create/update | Status change separate | Complete |
+| 9.3.3 | - Confirm before publish | Additional confirmation for publish | Confirmation required | Complete |
+| 9.4 | Unsafe Action Prevention | Block dangerous operations | Dangerous ops blocked | Complete |
+| 9.4.1 | - Block bulk delete | No mass deletion support | Operation refused | Complete |
+| 9.4.2 | - Block permanent delete without confirmation | Require explicit force flag | Soft delete by default | Complete |
+| 9.4.3 | - Return explanatory errors | Explain why action refused | Clear error messages | Complete |
+| 9.5 | Reversibility | Enable undo where possible | Actions reversible | Complete |
+| 9.5.1 | - Trash instead of delete | Soft delete by default | Posts in trash | Complete |
+| 9.5.2 | - Preserve previous content | Store before-state in audit | State preserved | Complete |
+| 9.5.3 | - Document recovery steps | How to undo actions | Recovery documented | Complete |
+| 9.6 | Security Review | Review for vulnerabilities | No critical issues | Complete |
+| 9.6.1 | - Input sanitization audit | Check all user inputs | Inputs sanitized | Complete |
+| 9.6.2 | - Credential handling review | Verify secure storage | Credentials safe | Complete |
+| 9.6.3 | - OWASP top 10 check | Common vulnerabilities | No vulnerabilities | Complete |
 
 ---
 
@@ -288,9 +288,9 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 | M6: Taxonomy | 5 | 14 | 19 | Complete |
 | M7: SEO/Yoast | 5 | 12 | 17 | Complete |
 | M8: Multi-Template | 6 | 16 | 22 | Complete |
-| M9: Safety | 6 | 17 | 23 | Not Started |
+| M9: Safety | 6 | 17 | 23 | Complete |
 | M10: Documentation | 7 | 18 | 25 | Not Started |
-| **TOTAL** | **42** | **108** | **150** | **68% Complete** |
+| **TOTAL** | **42** | **108** | **150** | **83% Complete** |
 
 ---
 

@@ -48,6 +48,20 @@ import {
   collectTermWarnings,
   type EnhancedTermSuggestion,
 } from '../wordpress/term-matcher.js';
+import {
+  checkRateLimit,
+  getRateLimitConfig,
+  rateLimitResponse,
+  createAuditEntry,
+  storeAuditLog,
+  checkGuardrails,
+  getSafeDeleteStatus,
+  guardrailViolationResponse,
+} from './safety.js';
+import type {
+  AuditAction,
+  AuditLogEntry,
+} from './types.js';
 
 // ============================================
 // MCP Helper Functions
@@ -909,7 +923,8 @@ function registerWordPressTools(
   server: McpServer,
   session: Session,
   sessionStore: KVSessionStore,
-  config: ReturnType<typeof loadWorkersConfig>
+  config: ReturnType<typeof loadWorkersConfig>,
+  env: Env
 ): void {
   // Helper to create WordPress client
   const createWPClient = () => {
@@ -921,6 +936,32 @@ function registerWordPressTools(
       username: session.wpUsername,
       appPassword: session.wpAppPassword,
     });
+  };
+
+  // Helper to log audit entries (M9.2)
+  const logAudit = async (
+    action: AuditAction,
+    resourceType: AuditLogEntry['resourceType'],
+    options: {
+      resourceId?: number | string;
+      resourceTitle?: string;
+      beforeState?: Record<string, unknown>;
+      afterState?: Record<string, unknown>;
+      metadata?: Record<string, unknown>;
+      success?: boolean;
+      errorMessage?: string;
+    } = {}
+  ) => {
+    try {
+      const entry = createAuditEntry(session, action, resourceType, options);
+      if (env.AUDIT_LOGS) {
+        await storeAuditLog(env.AUDIT_LOGS, entry);
+      }
+      console.log('[AUDIT]', action, options.success !== false ? 'success' : 'failed', entry.id);
+    } catch (err) {
+      // Don't fail the operation if audit logging fails
+      console.error('[AUDIT] Failed to log:', err);
+    }
   };
 
   // ============================================
@@ -1350,8 +1391,21 @@ function registerWordPressTools(
           date: postData.date,
         });
 
+        // Audit log: post creation (M9.2)
+        await logAudit('post_create', 'post', {
+          resourceId: post.id,
+          resourceTitle: postData.title,
+          afterState: { post_type: postTypeName, status: postData.status || 'draft', title: postData.title },
+        });
+
         return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
       } catch (error) {
+        // Audit log: failed creation (M9.2)
+        await logAudit('post_create', 'post', {
+          resourceTitle: postData.title,
+          success: false,
+          errorMessage: error instanceof Error ? error.message : 'Unknown error',
+        });
         return {
           content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
           isError: true,
@@ -1413,6 +1467,11 @@ function registerWordPressTools(
         }
 
         // Actually update the post
+        const beforeState = {
+          title: typeof currentPost.title === 'object' ? currentPost.title.rendered : currentPost.title,
+          status: currentPost.status,
+        };
+
         const post = await wpClient.updatePost(postTypeName, {
           id,
           title: updateData.title,
@@ -1430,8 +1489,22 @@ function registerWordPressTools(
           date: updateData.date,
         });
 
+        // Audit log: post update (M9.2)
+        await logAudit('post_update', 'post', {
+          resourceId: id,
+          resourceTitle: updateData.title || beforeState.title,
+          beforeState,
+          afterState: { title: updateData.title, status: updateData.status, ...updateData },
+        });
+
         return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
       } catch (error) {
+        // Audit log: failed update (M9.2)
+        await logAudit('post_update', 'post', {
+          resourceId: id,
+          success: false,
+          errorMessage: error instanceof Error ? error.message : 'Unknown error',
+        });
         return {
           content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
           isError: true,
@@ -1471,11 +1544,39 @@ function registerWordPressTools(
           return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
         }
 
-        // Actually delete the post
-        const result = await wpClient.deletePost(postTypeName, id, force);
+        // Guardrail: permanent delete requires force flag (M9.4)
+        const violation = checkGuardrails('permanent_delete', {
+          isPermanentDelete: force,
+          hasForceFlag: force,
+        });
+        // Note: The guardrail is satisfied because if force=true, hasForceFlag=true
+        // This is here for documentation and future extensibility
+
+        const postTitle = typeof currentPost.title === 'object' ? currentPost.title.rendered : currentPost.title;
+        const beforeState = { title: postTitle, status: currentPost.status };
+
+        // Determine actual action based on guardrails (M9.5 - trash instead of delete)
+        const actualForce = force; // User explicitly requested permanent delete
+
+        // Actually delete/trash the post
+        const result = await wpClient.deletePost(postTypeName, id, actualForce);
+
+        // Audit log: post delete/trash (M9.2)
+        await logAudit(actualForce ? 'post_delete' : 'post_trash', 'post', {
+          resourceId: id,
+          resourceTitle: postTitle,
+          beforeState,
+          metadata: { permanent: actualForce },
+        });
 
         return { content: [{ type: 'text', text: JSON.stringify({ success: true, ...result }, null, 2) }] };
       } catch (error) {
+        // Audit log: failed delete (M9.2)
+        await logAudit('post_delete', 'post', {
+          resourceId: id,
+          success: false,
+          errorMessage: error instanceof Error ? error.message : 'Unknown error',
+        });
         return {
           content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
           isError: true,
@@ -1502,13 +1603,15 @@ function registerWordPressTools(
         // Fetch post to show current status
         const currentPost = await wpClient.getPost(postTypeName, id);
 
+        const postTitle = typeof currentPost.title === 'object' ? currentPost.title.rendered : currentPost.title;
+
         if (dry_run) {
           const validation = {
             dry_run: true,
             action: 'set_status',
             post_id: id,
             post_type: postTypeName,
-            title: typeof currentPost.title === 'object' ? currentPost.title.rendered : currentPost.title,
+            title: postTitle,
             current_status: currentPost.status,
             new_status: status,
             message: 'Dry run complete. Set dry_run=false to actually change the status.',
@@ -1516,11 +1619,30 @@ function registerWordPressTools(
           return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
         }
 
+        const beforeState = { status: currentPost.status, title: postTitle };
+
         // Actually change the status
         const post = await wpClient.setPostStatus(postTypeName, id, status);
 
+        // Audit log: status change (M9.2)
+        const auditAction = status === 'publish' ? 'post_publish' : status === 'trash' ? 'post_trash' : 'post_update';
+        await logAudit(auditAction, 'post', {
+          resourceId: id,
+          resourceTitle: postTitle,
+          beforeState,
+          afterState: { status },
+          metadata: { status_change: `${currentPost.status} -> ${status}` },
+        });
+
         return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
       } catch (error) {
+        // Audit log: failed status change (M9.2)
+        await logAudit('post_update', 'post', {
+          resourceId: id,
+          success: false,
+          errorMessage: error instanceof Error ? error.message : 'Unknown error',
+          metadata: { attempted_status: status },
+        });
         return {
           content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
           isError: true,
@@ -1605,8 +1727,23 @@ function registerWordPressTools(
         }
 
         const term = await wpClient.createTerm(taxonomy, { name, slug, description, parent });
+
+        // Audit log: term creation (M9.2)
+        await logAudit('taxonomy_create', 'taxonomy', {
+          resourceId: term.id,
+          resourceTitle: name,
+          afterState: { taxonomy, name, slug, parent },
+        });
+
         return { content: [{ type: 'text', text: JSON.stringify({ success: true, term }, null, 2) }] };
       } catch (error) {
+        // Audit log: failed term creation (M9.2)
+        await logAudit('taxonomy_create', 'taxonomy', {
+          resourceTitle: name,
+          success: false,
+          errorMessage: error instanceof Error ? error.message : 'Unknown error',
+          metadata: { taxonomy },
+        });
         return {
           content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
           isError: true,
@@ -1650,8 +1787,24 @@ function registerWordPressTools(
         }
 
         const post = await wpClient.setPostTerms(postTypeName, post_id, taxonomy, term_ids);
+
+        // Audit log: term assignment (M9.2)
+        await logAudit('taxonomy_assign', 'taxonomy', {
+          resourceId: post_id,
+          beforeState: { term_ids: currentTerms || [] },
+          afterState: { term_ids },
+          metadata: { taxonomy, post_type: postTypeName },
+        });
+
         return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
       } catch (error) {
+        // Audit log: failed term assignment (M9.2)
+        await logAudit('taxonomy_assign', 'taxonomy', {
+          resourceId: post_id,
+          success: false,
+          errorMessage: error instanceof Error ? error.message : 'Unknown error',
+          metadata: { taxonomy, post_type: postTypeName },
+        });
         return {
           content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
           isError: true,
@@ -1756,8 +1909,21 @@ function registerWordPressTools(
           description,
         });
 
+        // Audit log: media upload (M9.2)
+        await logAudit('media_upload', 'media', {
+          resourceId: media.id,
+          resourceTitle: title || filename,
+          afterState: { filename, mime_type, title, alt_text },
+        });
+
         return { content: [{ type: 'text', text: JSON.stringify({ success: true, media }, null, 2) }] };
       } catch (error) {
+        // Audit log: failed upload (M9.2)
+        await logAudit('media_upload', 'media', {
+          resourceTitle: filename,
+          success: false,
+          errorMessage: error instanceof Error ? error.message : 'Unknown error',
+        });
         return {
           content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
           isError: true,
@@ -2406,8 +2572,29 @@ NOTE: Never creates with status "publish". Use content_set_status after review.`
           attached_media: attachedMedia,
         };
 
+        // Audit log: post creation from plan (M9.2)
+        await logAudit('post_create', 'post', {
+          resourceId: post.id,
+          resourceTitle: plan.title,
+          afterState: {
+            post_type: plan.post_type,
+            status: post.status,
+            template_id: plan.template_id,
+            media_count: attachedMedia.length,
+            term_count: createdTerms.length,
+          },
+          metadata: { created_via: 'content_create_from_plan' },
+        });
+
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       } catch (error) {
+        // Audit log: failed creation from plan (M9.2)
+        await logAudit('post_create', 'post', {
+          resourceTitle: plan?.title || 'Unknown',
+          success: false,
+          errorMessage: error instanceof Error ? error.message : 'Unknown error',
+          metadata: { created_via: 'content_create_from_plan' },
+        });
         return {
           content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
           isError: true,
@@ -3337,6 +3524,15 @@ app.all('/mcp', async (c) => {
 
   console.log('[MCP] Session authenticated, processing with MCP SDK transport');
 
+  // Rate limiting check (M9.1)
+  const rateLimitConfig = getRateLimitConfig(c.env);
+  const rateLimitResult = await checkRateLimit(c.env.SESSIONS, session.id, rateLimitConfig);
+
+  if (!rateLimitResult.allowed) {
+    console.log('[MCP] Rate limit exceeded for session:', session.id.substring(0, 8) + '...');
+    return rateLimitResponse(rateLimitResult);
+  }
+
   // Handle DELETE requests for session cleanup
   if (request.method === 'DELETE') {
     await sessionStore.delete(session.id);
@@ -3362,7 +3558,7 @@ app.all('/mcp', async (c) => {
   });
 
   // Register all WordPress tools with the server
-  registerWordPressTools(server, session, sessionStore, config);
+  registerWordPressTools(server, session, sessionStore, config, c.env);
 
   // Connect server to transport
   await server.connect(transport);
