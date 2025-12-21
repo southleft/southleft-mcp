@@ -117,12 +117,120 @@ npm run deploy
 - `media_attach` - Attach media to a post (dry_run supported)
 - `media_set_featured` - Set featured image on a post (dry_run supported)
 
-### Content Planner
-- `plan_compose_content` - Analyze raw input (transcript, notes, bullet points) and produce a structured content plan with:
-  - Gutenberg block tree ready for `content_create_post`
-  - Taxonomy suggestions (categories, tags)
-  - Content analysis (topics, key phrases, word count, read time)
-  - Pre-rendered Gutenberg HTML
+### Content Planner (Milestone 3)
+- `plan_compose_content` - Analyze raw input and produce a structured content plan:
+  - Gutenberg block tree (serialized format)
+  - ACF payload validated against schema
+  - Taxonomy suggestions with term matching
+  - Media placement plan with alt text suggestions
+  - Validation with errors, warnings, and confidence notes
+- `content_create_from_plan` - Apply a plan to create a draft post (Milestone 3.5):
+  - `dry_run=true` (default): Returns preview of what would be created
+  - `dry_run=false`: Creates DRAFT post, returns edit URL
+  - Never auto-publishes - use `content_set_status` to publish
+
+## Planner Usage
+
+### Example Input
+
+```json
+{
+  "post_type": "project",
+  "title": "E-commerce Platform Redesign for TechRetail Inc.",
+  "intent": "case_study",
+  "raw_text": "We worked with TechRetail Inc. over a 6-month period to redesign their e-commerce platform. The main problem was 8-second load times and 1.2% mobile conversion. We rebuilt the frontend using React and Next.js with a headless architecture. Results: 75% faster load times, 300% conversion improvement, 45% revenue growth.",
+  "facts": {
+    "client_name": "TechRetail Inc.",
+    "timeframe": "6 months",
+    "role": "Lead development agency",
+    "problem": "Legacy platform with 8-second load times",
+    "approach": "Headless commerce rebuild using React/Next.js",
+    "outcomes": [
+      "Page load time reduced 75%",
+      "Mobile conversion increased 300%",
+      "Revenue increased 45%"
+    ],
+    "metrics": ["75% faster", "300% conversion increase", "45% revenue growth"]
+  },
+  "taxonomies": {
+    "capability": ["Web Development", "E-commerce"],
+    "industry": ["Retail", "Technology"],
+    "post_tag": ["React", "Next.js"]
+  },
+  "assets": [
+    {
+      "source": "url",
+      "source_value": "https://example.com/screenshot.png",
+      "type": "image",
+      "caption": "Redesigned homepage"
+    }
+  ]
+}
+```
+
+### Example Output (truncated)
+
+```json
+{
+  "template_id": "project_template_v1",
+  "post_type": "project",
+  "title": "E-commerce Platform Redesign for TechRetail Inc.",
+  "slug": "e-commerce-platform-redesign-for-techretail-inc",
+  "block_tree": [
+    { "blockName": "core/heading", "attrs": { "level": 2 }, "innerHTML": "<h2>Overview</h2>" },
+    { "blockName": "core/paragraph", "attrs": {}, "innerHTML": "<p>We worked with...</p>" },
+    { "blockName": "core/heading", "attrs": { "level": 2 }, "innerHTML": "<h2>The Challenge</h2>" },
+    "... 8 more blocks ..."
+  ],
+  "acf_payload": {
+    "client_name": "TechRetail Inc.",
+    "project_timeframe": "6 months",
+    "challenge_summary": "Legacy platform with 8-second load times",
+    "approach_summary": "Headless commerce rebuild using React/Next.js",
+    "key_outcomes": ["Page load time reduced 75%", "..."]
+  },
+  "taxonomy_suggestions": {
+    "capability": [
+      { "term_name": "Web Development", "term_slug": "web-development", "is_new": false, "confidence": "high" }
+    ]
+  },
+  "media_plan": [
+    { "asset_index": 0, "usage": "inline", "suggested_alt": "Redesigned homepage" }
+  ],
+  "validation": {
+    "is_valid": true,
+    "errors": [],
+    "warnings": [],
+    "missing_required": []
+  }
+}
+```
+
+### Block Allowlist (v1)
+
+Only these blocks are used in generated plans:
+- **Content**: `core/heading`, `core/paragraph`, `core/list`, `core/list-item`, `core/quote`
+- **Media**: `core/image`, `core/gallery`, `core/video`
+- **Layout**: `core/group`, `core/columns`, `core/column`, `core/separator`
+- **ACF**: Any block prefixed with `acf/`
+
+Excluded: Yoast blocks, `core/template-part`, `core/navigation`, and other complex layout blocks.
+
+### Project Template v1 Structure
+
+Generated project case studies follow this section order:
+1. **Overview** (H2) - Hero/intro paragraph
+2. **The Challenge** (H2) - Problem description from `facts.problem`
+3. **Our Approach** (H2) - Solution approach from `facts.approach`
+4. **Results & Outcomes** (H2) - Bulleted list from `facts.outcomes`
+5. **Project Artifacts** (H2, optional) - Media gallery if assets provided
+6. **Capabilities** (H2, optional) - CTA section
+
+### Running Tests
+
+```bash
+npx tsx tests/planner.test.ts
+```
 
 ## Architecture
 

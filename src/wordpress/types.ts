@@ -277,92 +277,263 @@ export interface WPError {
 }
 
 // ============================================
-// CONTENT PLANNER TYPES
+// CONTENT PLANNER TYPES (Milestone 3)
 // ============================================
 
 /**
- * A structured content plan produced by the planner tool.
- * This can be reviewed, modified, and then executed via content_create_post.
+ * Input schema for plan_compose_content tool.
+ * Structured input with facts, assets, and taxonomy suggestions.
  */
-export interface ContentPlan {
-  // Post metadata
+export interface PlannerInput {
+  post_type: 'project'; // v1: project CPT only
   title: string;
-  slug?: string;
-  excerpt?: string;
-  recommended_status: 'draft' | 'publish';
-  post_type: string;
+  intent: 'case_study' | 'announcement' | 'thought_leadership';
+  raw_text: string; // Full notes/transcript
 
-  // Content structure as Gutenberg blocks
-  blocks: BlockPlan[];
-
-  // ACF field suggestions (if applicable)
-  acf_fields?: Record<string, ACFFieldSuggestion>;
-
-  // Taxonomy suggestions
-  taxonomies: {
-    categories?: TaxonomySuggestion[];
-    tags?: TaxonomySuggestion[];
-    [custom_taxonomy: string]: TaxonomySuggestion[] | undefined;
+  // Structured facts (can be extracted from raw_text if missing)
+  facts?: {
+    client_name?: string; // Can be anonymized
+    timeframe?: string;
+    role?: string;
+    problem?: string;
+    approach?: string;
+    outcomes?: string[];
+    metrics?: string[]; // Optional
   };
 
-  // Analysis metadata
-  analysis: ContentAnalysis;
+  // Taxonomy assignments
+  taxonomies?: {
+    capability?: string[];
+    industry?: string[];
+    post_tag?: string[];
+  };
 
-  // Execution helpers
-  gutenberg_html?: string; // Pre-rendered block HTML if needed
+  // Media assets to include
+  assets?: PlannerAsset[];
 }
 
 /**
- * A planned Gutenberg block
+ * Asset input for the planner
  */
-export interface BlockPlan {
-  block_name: string;           // e.g., 'core/paragraph', 'core/heading', 'acf/hero'
-  content?: string;             // Text content for the block
-  attributes?: Record<string, unknown>; // Block attributes
-  inner_blocks?: BlockPlan[];   // Nested blocks for containers
+export interface PlannerAsset {
+  source: 'mcp-client-upload' | 'url' | 'wp-media-id';
+  source_value: string; // URL, media ID, or upload reference
+  type: 'image' | 'video';
+  caption?: string;
+  notes?: string; // Additional context about the asset
 }
 
 /**
- * A suggested ACF field value
+ * The output Plan object from plan_compose_content.
+ * This is a deterministic, validated plan ready for content_create_from_plan.
  */
-export interface ACFFieldSuggestion {
-  field_name: string;
-  field_type: string;
-  suggested_value: unknown;
-  reasoning?: string;
+export interface ContentPlan {
+  template_id: string; // e.g., "project_template_v1"
+  post_type: 'project';
+  title: string;
+  slug: string;
+
+  // Serialized Gutenberg block tree
+  block_tree: SerializedBlock[];
+
+  // ACF field payload (validated against schema)
+  acf_payload: Record<string, unknown>;
+
+  // Taxonomy suggestions with term info
+  taxonomy_suggestions: {
+    capability?: TaxonomySuggestion[];
+    industry?: TaxonomySuggestion[];
+    post_tag?: TaxonomySuggestion[];
+  };
+
+  // Media placement plan
+  media_plan: MediaPlacement[];
+
+  // Validation results
+  validation: PlanValidation;
+
+  // Extracted/structured facts (for review)
+  extracted_facts: ExtractedFacts;
+}
+
+/**
+ * Serialized Gutenberg block matching WordPress format
+ */
+export interface SerializedBlock {
+  blockName: string; // e.g., 'core/heading', 'core/paragraph'
+  attrs: Record<string, unknown>;
+  innerBlocks: SerializedBlock[];
+  innerHTML: string;
+  innerContent: string[];
+}
+
+/**
+ * Media placement instruction
+ */
+export interface MediaPlacement {
+  asset_index: number; // Index in the input assets array
+  block_path: string; // e.g., "block_tree[5]"
+  usage: 'inline' | 'gallery' | 'featured';
+  suggested_alt: string;
+  suggested_caption: string;
+}
+
+/**
+ * Validation results for the plan
+ */
+export interface PlanValidation {
+  is_valid: boolean; // true if no errors
+  errors: ValidationIssue[]; // Blocking issues
+  warnings: ValidationIssue[]; // Non-blocking issues
+  missing_required: string[]; // Required fields not provided
+  confidence_notes: string[]; // Uncertainty flags
+}
+
+/**
+ * A validation issue (error or warning)
+ */
+export interface ValidationIssue {
+  code: string;
+  message: string;
+  field?: string;
+  suggestion?: string;
+}
+
+/**
+ * Extracted/structured facts from input
+ */
+export interface ExtractedFacts {
+  client_name: string | null;
+  timeframe: string | null;
+  role: string | null;
+  problem: string | null;
+  approach: string | null;
+  outcomes: string[];
+  metrics: string[];
+  extraction_confidence: 'high' | 'medium' | 'low';
 }
 
 /**
  * A taxonomy term suggestion
  */
 export interface TaxonomySuggestion {
-  term_id?: number;              // Populated if existing term
+  term_id?: number; // Populated if existing term found
   term_name: string;
-  term_slug?: string;
-  is_new: boolean;               // True if this would create a new term
+  term_slug: string;
+  is_new: boolean; // True if this would create a new term
   confidence: 'high' | 'medium' | 'low';
-  reasoning?: string;
+}
+
+// ============================================
+// BLOCK ALLOWLIST (v1)
+// ============================================
+
+/**
+ * Allowlisted blocks for v1 planner.
+ * Only these blocks can be used in generated plans.
+ */
+export const PLANNER_BLOCK_ALLOWLIST_V1 = [
+  // Core content blocks
+  'core/heading',
+  'core/paragraph',
+  'core/list',
+  'core/list-item',
+  'core/quote',
+
+  // Core media blocks
+  'core/image',
+  'core/gallery',
+  'core/video',
+
+  // Core layout (minimal)
+  'core/group',
+  'core/columns',
+  'core/column',
+  'core/separator',
+
+  // ACF blocks will be added dynamically based on schema
+] as const;
+
+/**
+ * Blocks explicitly excluded from planner
+ */
+export const PLANNER_BLOCK_DENYLIST = [
+  // Yoast blocks
+  'yoast/faq-block',
+  'yoast/how-to-block',
+  'yoast-seo/breadcrumbs',
+
+  // Complex layout blocks that may break theme
+  'core/template-part',
+  'core/post-template',
+  'core/query',
+  'core/navigation',
+] as const;
+
+// ============================================
+// PROJECT TEMPLATE v1
+// ============================================
+
+/**
+ * Project template section definitions
+ */
+export interface ProjectTemplateSection {
+  id: string;
+  heading: string;
+  heading_level: 2;
+  required: boolean;
+  content_type: 'paragraph' | 'list' | 'media' | 'cta';
+  fact_source?: keyof ExtractedFacts;
+}
+
+export const PROJECT_TEMPLATE_V1: ProjectTemplateSection[] = [
+  { id: 'hero', heading: 'Overview', heading_level: 2, required: true, content_type: 'paragraph' },
+  { id: 'problem', heading: 'The Challenge', heading_level: 2, required: true, content_type: 'paragraph', fact_source: 'problem' },
+  { id: 'approach', heading: 'Our Approach', heading_level: 2, required: true, content_type: 'paragraph', fact_source: 'approach' },
+  { id: 'outcomes', heading: 'Results & Outcomes', heading_level: 2, required: true, content_type: 'list', fact_source: 'outcomes' },
+  { id: 'artifacts', heading: 'Project Artifacts', heading_level: 2, required: false, content_type: 'media' },
+  { id: 'capabilities', heading: 'Capabilities', heading_level: 2, required: false, content_type: 'cta' },
+];
+
+// ============================================
+// CONTENT CREATE FROM PLAN (Milestone 3.5)
+// ============================================
+
+/**
+ * Result of applying a plan with dry_run=true
+ */
+export interface PlanDryRunResult {
+  would_create: {
+    post_type: string;
+    title: string;
+    status: string;
+    block_count: number;
+    acf_field_count: number;
+  };
+  taxonomy_operations: {
+    taxonomy: string;
+    terms_to_set: string[];
+    new_terms_to_create: string[];
+  }[];
+  media_operations: {
+    asset_index: number;
+    operation: 'upload' | 'attach' | 'set_featured';
+    source: string;
+  }[];
+  validation: PlanValidation;
 }
 
 /**
- * Content analysis metadata
+ * Result of applying a plan with dry_run=false
  */
-export interface ContentAnalysis {
-  input_type: 'transcript' | 'notes' | 'outline' | 'article' | 'mixed';
-  detected_topics: string[];
-  key_phrases: string[];
-  word_count: number;
-  estimated_read_time_minutes: number;
-  structure_hints: string[];
-  similar_posts?: SimilarPost[];
-}
-
-/**
- * A similar existing post for reference
- */
-export interface SimilarPost {
-  id: number;
-  title: string;
-  slug: string;
-  similarity_reason: string;
+export interface PlanApplyResult {
+  success: boolean;
+  post_id: number;
+  post_type: string;
+  status: string;
+  wp_admin_edit_url: string;
+  public_preview_url?: string;
+  created_terms: { taxonomy: string; term_id: number; term_name: string }[];
+  attached_media: { asset_index: number; media_id: number }[];
+  errors?: string[];
 }

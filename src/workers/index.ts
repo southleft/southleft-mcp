@@ -12,6 +12,19 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import * as z from 'zod';
 
 import type { Env } from './types.js';
+import {
+  PLANNER_BLOCK_ALLOWLIST_V1,
+  PLANNER_BLOCK_DENYLIST,
+  PROJECT_TEMPLATE_V1,
+  type SerializedBlock,
+  type ExtractedFacts,
+  type PlanValidation,
+  type ValidationIssue,
+  type MediaPlacement,
+  type TaxonomySuggestion,
+  type PlannerAsset,
+  type WPACFResponse,
+} from '../wordpress/types.js';
 import { loadWorkersConfig } from './config.js';
 import { KVSessionStore } from './kv-session-store.js';
 import type { Session } from '../session/types.js';
@@ -1864,85 +1877,170 @@ function registerWordPressTools(
   );
 
   // ============================================
-  // CONTENT PLANNER TOOL
+  // CONTENT PLANNER TOOL (Milestone 3)
   // ============================================
 
   server.tool(
     'plan_compose_content',
-    `Analyze raw input (transcript, notes, bullet points) and produce a structured content plan.
+    `Create a deterministic content plan for a Project post type.
 
-The plan includes:
-- Suggested title and excerpt
-- Gutenberg block structure
-- ACF field suggestions (if applicable)
-- Taxonomy recommendations (categories, tags)
-- Content analysis metadata
+INPUT: Structured object with:
+- post_type: "project" (v1 only supports project CPT)
+- title: Post title
+- intent: "case_study" | "announcement" | "thought_leadership"
+- raw_text: Full notes/transcript
+- facts: { client_name, timeframe, role, problem, approach, outcomes[], metrics[] }
+- taxonomies: { capability[], industry[], post_tag[] }
+- assets: [{ source, source_value, type, caption?, notes? }]
 
-Use this to plan content before creating posts. Review the plan, then use content_create_post to execute.`,
+OUTPUT: ContentPlan with:
+- template_id: Template used (e.g., "project_template_v1")
+- block_tree: Serialized Gutenberg blocks (allowlisted only)
+- acf_payload: Validated ACF fields
+- taxonomy_suggestions: Term suggestions with confidence
+- media_plan: Asset placement instructions
+- validation: Errors, warnings, missing_required, confidence_notes
+
+This tool does NOT write to WordPress. Use content_create_from_plan to execute.`,
     {
-      input: z.string().describe('Raw content to analyze (transcript, notes, outline, bullet points)'),
-      post_type: z.string().optional().describe('Target post type (default: "post")'),
-      search_similar: z.boolean().optional().describe('Search for similar existing posts for reference'),
-      target_word_count: z.number().optional().describe('Target word count for the final content'),
+      post_type: z.literal('project').describe('Post type (v1: "project" only)'),
+      title: z.string().describe('Post title'),
+      intent: z.enum(['case_study', 'announcement', 'thought_leadership']).describe('Content intent'),
+      raw_text: z.string().describe('Full notes/transcript'),
+      facts: z.object({
+        client_name: z.string().optional().describe('Client name (can be anonymized)'),
+        timeframe: z.string().optional().describe('Project timeframe'),
+        role: z.string().optional().describe('Your role in the project'),
+        problem: z.string().optional().describe('The problem/challenge'),
+        approach: z.string().optional().describe('How you approached it'),
+        outcomes: z.array(z.string()).optional().describe('Key outcomes'),
+        metrics: z.array(z.string()).optional().describe('Metrics/numbers (optional)'),
+      }).optional().describe('Structured facts (extracted from raw_text if missing)'),
+      taxonomies: z.object({
+        capability: z.array(z.string()).optional(),
+        industry: z.array(z.string()).optional(),
+        post_tag: z.array(z.string()).optional(),
+      }).optional().describe('Taxonomy term suggestions'),
+      assets: z.array(z.object({
+        source: z.enum(['mcp-client-upload', 'url', 'wp-media-id']),
+        source_value: z.string(),
+        type: z.enum(['image', 'video']),
+        caption: z.string().optional(),
+        notes: z.string().optional(),
+      })).optional().describe('Media assets to include'),
     },
-    async ({ input, post_type, search_similar, target_word_count }) => {
-      const postTypeName = post_type || 'post';
-
+    async ({ post_type, title, intent, raw_text, facts, taxonomies, assets }) => {
       try {
-        // Analyze the input content
-        const analysis = analyzeContent(input);
+        // Build the allowlist from schema
+        const wpClient = createWPClient();
+        let blockAllowlist: string[] = [...PLANNER_BLOCK_ALLOWLIST_V1];
 
-        // Generate block structure based on content analysis
-        const blocks = generateBlockPlan(input, analysis);
+        // Try to fetch ACF blocks from schema
+        try {
+          const blocksResponse = await wpClient.getBlocks();
+          const acfBlocks = blocksResponse.blocks
+            .filter(b => b.name.startsWith('acf/'))
+            .map(b => b.name);
+          blockAllowlist = [...blockAllowlist, ...acfBlocks];
+        } catch {
+          // Continue with base allowlist
+        }
 
-        // Generate Gutenberg HTML from blocks
-        const gutenbergHtml = blocksToGutenbergHtml(blocks);
+        // Filter out denylisted blocks
+        blockAllowlist = blockAllowlist.filter(b => !PLANNER_BLOCK_DENYLIST.includes(b as typeof PLANNER_BLOCK_DENYLIST[number]));
 
-        // Extract suggested taxonomy terms
-        const taxonomySuggestions = extractTaxonomySuggestions(analysis);
+        // Extract facts from raw_text if not provided
+        const extractedFacts = extractFactsFromText(raw_text, facts);
 
-        // Search for similar posts if requested
-        let similarPosts: Array<{ id: number; title: string; slug: string; similarity_reason: string }> | undefined;
-        if (search_similar) {
-          try {
-            const wpClient = createWPClient();
-            const searchTerms = analysis.key_phrases.slice(0, 3).join(' ');
-            const searchResults = await wpClient.searchPosts({
-              search: searchTerms,
-              post_type: postTypeName,
-              per_page: 5,
+        // Build validation object
+        const validation = createValidation();
+
+        // Validate required facts
+        if (!extractedFacts.problem) {
+          validation.missing_required.push('facts.problem');
+          validation.warnings.push({
+            code: 'MISSING_PROBLEM',
+            message: 'Problem/challenge section is missing',
+            field: 'facts.problem',
+            suggestion: 'Add a description of the problem or challenge the project addressed',
+          });
+        }
+        if (!extractedFacts.approach) {
+          validation.missing_required.push('facts.approach');
+          validation.warnings.push({
+            code: 'MISSING_APPROACH',
+            message: 'Approach section is missing',
+            field: 'facts.approach',
+            suggestion: 'Add a description of how the problem was approached',
+          });
+        }
+        if (extractedFacts.outcomes.length === 0) {
+          validation.missing_required.push('facts.outcomes');
+          validation.warnings.push({
+            code: 'MISSING_OUTCOMES',
+            message: 'No outcomes specified',
+            field: 'facts.outcomes',
+            suggestion: 'Add at least one outcome or result',
+          });
+        }
+        if (extractedFacts.metrics.length === 0) {
+          validation.warnings.push({
+            code: 'MISSING_METRICS',
+            message: 'No metrics provided (optional but recommended)',
+            field: 'facts.metrics',
+            suggestion: 'Consider adding quantitative metrics if available',
+          });
+          validation.confidence_notes.push('No metrics provided - outcomes section will not include numbers');
+        }
+
+        // Generate block tree using project template
+        const blockTree = generateProjectBlockTree(title, extractedFacts, assets || [], blockAllowlist, validation);
+
+        // Build ACF payload (try to validate against schema)
+        const acfPayload = buildAcfPayload(extractedFacts, intent);
+
+        // Try to validate ACF against schema
+        try {
+          const acfSchema = await wpClient.getACFSchema('project');
+          validateAcfPayload(acfPayload, acfSchema, validation);
+        } catch {
+          validation.confidence_notes.push('Could not fetch ACF schema for validation');
+        }
+
+        // Build taxonomy suggestions
+        const taxonomySuggestions = await buildTaxonomySuggestions(wpClient, taxonomies, extractedFacts);
+
+        // Build media plan
+        const mediaPlan = buildMediaPlan(assets || [], blockTree, validation);
+
+        // Check asset alt text
+        for (let i = 0; i < (assets || []).length; i++) {
+          const asset = assets![i];
+          if (!mediaPlan[i]?.suggested_alt || mediaPlan[i].suggested_alt === 'Project image') {
+            validation.warnings.push({
+              code: 'MISSING_ALT_TEXT',
+              message: `Asset ${i} is missing descriptive alt text`,
+              field: `assets[${i}].alt`,
+              suggestion: 'Provide descriptive alt text for accessibility',
             });
-            similarPosts = searchResults.posts.map(p => ({
-              id: p.id,
-              title: typeof p.title === 'object' ? p.title.rendered : String(p.title),
-              slug: p.slug,
-              similarity_reason: `Matches search: "${searchTerms}"`,
-            }));
-          } catch {
-            // Silently ignore search errors
           }
         }
 
-        // Build the content plan
-        const plan = {
-          title: analysis.suggested_title,
-          slug: slugify(analysis.suggested_title),
-          excerpt: analysis.suggested_excerpt,
-          recommended_status: 'draft' as const,
-          post_type: postTypeName,
-          blocks,
-          taxonomies: taxonomySuggestions,
-          analysis: {
-            input_type: analysis.content_type,
-            detected_topics: analysis.detected_topics,
-            key_phrases: analysis.key_phrases,
-            word_count: analysis.word_count,
-            estimated_read_time_minutes: Math.ceil(analysis.word_count / 200),
-            structure_hints: analysis.structure_hints,
-            ...(similarPosts && similarPosts.length > 0 ? { similar_posts: similarPosts } : {}),
-          },
-          gutenberg_html: gutenbergHtml,
-          execution_hint: 'Review this plan, then use content_create_post with the gutenberg_html as content to create the post.',
+        // Set validation status
+        validation.is_valid = validation.errors.length === 0;
+
+        // Build the plan
+        const plan: import('../wordpress/types').ContentPlan = {
+          template_id: 'project_template_v1',
+          post_type: 'project',
+          title,
+          slug: slugify(title),
+          block_tree: blockTree,
+          acf_payload: acfPayload,
+          taxonomy_suggestions: taxonomySuggestions,
+          media_plan: mediaPlan,
+          validation,
+          extracted_facts: extractedFacts,
         };
 
         return { content: [{ type: 'text', text: JSON.stringify(plan, null, 2) }] };
@@ -1954,354 +2052,629 @@ Use this to plan content before creating posts. Review the plan, then use conten
       }
     }
   );
+
+  // ============================================
+  // CONTENT CREATE FROM PLAN (Milestone 3.5)
+  // ============================================
+
+  server.tool(
+    'content_create_from_plan',
+    `Execute a ContentPlan to create a WordPress post.
+
+INPUT:
+- plan: The ContentPlan object from plan_compose_content
+- dry_run: true (default) = preview what would happen, false = actually create
+- status: "draft" (default) or "pending"
+
+OUTPUT (dry_run=true):
+- would_create: { post_type, title, status, block_count, acf_field_count }
+- taxonomy_operations: Terms that would be set/created
+- media_operations: Media that would be uploaded/attached
+- validation: Any issues found
+
+OUTPUT (dry_run=false):
+- success: boolean
+- post_id: Created post ID
+- wp_admin_edit_url: Link to edit in WP admin
+- public_preview_url: Preview link if available
+
+NOTE: Never creates with status "publish". Use content_set_status after review.`,
+    {
+      plan: z.object({
+        template_id: z.string(),
+        post_type: z.literal('project'),
+        title: z.string(),
+        slug: z.string(),
+        block_tree: z.array(z.any()),
+        acf_payload: z.record(z.any()),
+        taxonomy_suggestions: z.record(z.any()),
+        media_plan: z.array(z.any()),
+        validation: z.any(),
+        extracted_facts: z.any(),
+      }).describe('The ContentPlan object from plan_compose_content'),
+      dry_run: z.boolean().optional().default(true).describe('Preview mode (default: true)'),
+      status: z.enum(['draft', 'pending']).optional().default('draft').describe('Post status (default: draft)'),
+    },
+    async ({ plan, dry_run, status }) => {
+      try {
+        const wpClient = createWPClient();
+
+        // Convert block tree to Gutenberg HTML
+        const gutenbergHtml = serializeBlockTree(plan.block_tree);
+
+        if (dry_run) {
+          // Build dry run result
+          const dryRunResult: import('../wordpress/types').PlanDryRunResult = {
+            would_create: {
+              post_type: plan.post_type,
+              title: plan.title,
+              status: status || 'draft',
+              block_count: plan.block_tree.length,
+              acf_field_count: Object.keys(plan.acf_payload).length,
+            },
+            taxonomy_operations: Object.entries(plan.taxonomy_suggestions).map(([taxonomy, terms]) => ({
+              taxonomy,
+              terms_to_set: (terms as import('../wordpress/types').TaxonomySuggestion[])?.map(t => t.term_name) || [],
+              new_terms_to_create: (terms as import('../wordpress/types').TaxonomySuggestion[])?.filter(t => t.is_new).map(t => t.term_name) || [],
+            })),
+            media_operations: plan.media_plan.map((mp: import('../wordpress/types').MediaPlacement) => ({
+              asset_index: mp.asset_index,
+              operation: mp.usage === 'featured' ? 'set_featured' as const : 'attach' as const,
+              source: mp.block_path,
+            })),
+            validation: plan.validation,
+          };
+
+          return { content: [{ type: 'text', text: JSON.stringify(dryRunResult, null, 2) }] };
+        }
+
+        // Actually create the post
+        const wpSiteUrl = wpClient.getSiteUrl();
+
+        // Create the post
+        const post = await wpClient.createPost(plan.post_type, {
+          title: plan.title,
+          content: gutenbergHtml,
+          status: status || 'draft',
+          slug: plan.slug,
+          acf: plan.acf_payload,
+        });
+
+        // Set taxonomy terms
+        const createdTerms: { taxonomy: string; term_id: number; term_name: string }[] = [];
+        for (const [taxonomy, terms] of Object.entries(plan.taxonomy_suggestions)) {
+          if (!terms || !Array.isArray(terms) || terms.length === 0) continue;
+
+          const termIds: number[] = [];
+          for (const term of terms as import('../wordpress/types').TaxonomySuggestion[]) {
+            if (term.term_id) {
+              termIds.push(term.term_id);
+            } else if (term.is_new) {
+              // Create new term
+              try {
+                const newTerm = await wpClient.createTerm(taxonomy, {
+                  name: term.term_name,
+                  slug: term.term_slug,
+                });
+                termIds.push(newTerm.id);
+                createdTerms.push({ taxonomy, term_id: newTerm.id, term_name: term.term_name });
+              } catch {
+                // Skip if term creation fails
+              }
+            }
+          }
+
+          if (termIds.length > 0) {
+            try {
+              await wpClient.setPostTerms(plan.post_type, post.id, taxonomy, termIds);
+            } catch {
+              // Skip if setting terms fails
+            }
+          }
+        }
+
+        const result: import('../wordpress/types').PlanApplyResult = {
+          success: true,
+          post_id: post.id,
+          post_type: plan.post_type,
+          status: post.status,
+          wp_admin_edit_url: `${wpSiteUrl}/wp-admin/post.php?post=${post.id}&action=edit`,
+          public_preview_url: post.link,
+          created_terms: createdTerms,
+          attached_media: [],
+        };
+
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
 }
 
 // ============================================
-// CONTENT ANALYSIS HELPERS
+// PLANNER HELPER FUNCTIONS (Milestone 3)
 // ============================================
 
-interface ContentAnalysisResult {
-  content_type: 'transcript' | 'notes' | 'outline' | 'article' | 'mixed';
-  suggested_title: string;
-  suggested_excerpt: string;
-  detected_topics: string[];
-  key_phrases: string[];
-  word_count: number;
-  structure_hints: string[];
-  sections: ContentSection[];
-}
+/**
+ * Extract structured facts from raw text, merging with any provided facts
+ */
+function extractFactsFromText(
+  rawText: string,
+  providedFacts?: {
+    client_name?: string;
+    timeframe?: string;
+    role?: string;
+    problem?: string;
+    approach?: string;
+    outcomes?: string[];
+    metrics?: string[];
+  }
+): ExtractedFacts {
+  const text = rawText.toLowerCase();
 
-interface ContentSection {
-  type: 'heading' | 'paragraph' | 'list' | 'quote' | 'code';
-  level?: number;
-  content: string;
-  items?: string[];
-}
+  // Try to extract facts from raw text using simple heuristics
+  let extractedProblem: string | null = null;
+  let extractedApproach: string | null = null;
+  const extractedOutcomes: string[] = [];
+  const extractedMetrics: string[] = [];
 
-function analyzeContent(input: string): ContentAnalysisResult {
-  const lines = input.split('\n').filter(line => line.trim());
-  const words = input.split(/\s+/).filter(w => w.length > 0);
-  const wordCount = words.length;
-
-  // Detect content type
-  const hasTimestamps = /\d{1,2}:\d{2}/.test(input);
-  const hasSpeakerLabels = /^[A-Z][a-z]+:\s/m.test(input);
-  const hasBullets = /^[\-\*•]\s/m.test(input);
-  const hasNumberedList = /^\d+[\.\)]\s/m.test(input);
-  const hasHeadings = /^#{1,6}\s/m.test(input) || /^[A-Z][A-Z\s]+$/m.test(input);
-
-  let contentType: 'transcript' | 'notes' | 'outline' | 'article' | 'mixed' = 'article';
-  if (hasTimestamps || hasSpeakerLabels) {
-    contentType = 'transcript';
-  } else if (hasBullets || hasNumberedList) {
-    contentType = hasHeadings ? 'outline' : 'notes';
-  } else if (hasHeadings && lines.length > 10) {
-    contentType = 'article';
+  // Look for problem/challenge section
+  const problemPatterns = [
+    /(?:problem|challenge|issue|pain point)[:\s]+([^.]+\.)/i,
+    /(?:they were|client was|facing|struggled with)[:\s]+([^.]+\.)/i,
+  ];
+  for (const pattern of problemPatterns) {
+    const match = rawText.match(pattern);
+    if (match) {
+      extractedProblem = match[1].trim();
+      break;
+    }
   }
 
-  // Extract sections
-  const sections = extractSections(lines);
+  // Look for approach/solution section
+  const approachPatterns = [
+    /(?:approach|solution|we did|our approach)[:\s]+([^.]+\.)/i,
+    /(?:built|created|developed|implemented)[:\s]+([^.]+\.)/i,
+  ];
+  for (const pattern of approachPatterns) {
+    const match = rawText.match(pattern);
+    if (match) {
+      extractedApproach = match[1].trim();
+      break;
+    }
+  }
 
-  // Extract key phrases (simple approach: 2-3 word combinations that appear frequently)
-  const keyPhrases = extractKeyPhrases(input);
+  // Look for outcomes (bullet points or sentences with result keywords)
+  const outcomePatterns = [
+    /(?:result|outcome|achieved|delivered)[:\s]+([^.]+\.)/gi,
+    /[-•]\s*([^.\n]+(?:increased|decreased|improved|reduced|saved|grew)[^.\n]*)/gi,
+  ];
+  for (const pattern of outcomePatterns) {
+    let match;
+    while ((match = pattern.exec(rawText)) !== null) {
+      extractedOutcomes.push(match[1].trim());
+    }
+  }
 
-  // Detect topics (capitalized words that appear multiple times)
-  const detectedTopics = extractTopics(input);
+  // Look for metrics (numbers with units)
+  const metricPattern = /(\d+(?:\.\d+)?%?)\s*(?:increase|decrease|improvement|reduction|growth|savings?|users?|customers?|revenue)/gi;
+  let metricMatch;
+  while ((metricMatch = metricPattern.exec(rawText)) !== null) {
+    extractedMetrics.push(metricMatch[0].trim());
+  }
 
-  // Generate title from first heading or first meaningful line
-  const suggestedTitle = generateTitle(sections, input);
-
-  // Generate excerpt from first paragraph
-  const suggestedExcerpt = generateExcerpt(sections, input);
-
-  // Structure hints
-  const structureHints: string[] = [];
-  if (hasHeadings) structureHints.push('Contains headings - will preserve structure');
-  if (hasBullets || hasNumberedList) structureHints.push('Contains lists - will convert to list blocks');
-  if (hasTimestamps) structureHints.push('Contains timestamps - likely a transcript');
-  if (hasSpeakerLabels) structureHints.push('Contains speaker labels - likely an interview or conversation');
+  // Determine confidence based on how much was extracted vs provided
+  let confidence: 'high' | 'medium' | 'low' = 'low';
+  const hasProvidedFacts = providedFacts && (
+    providedFacts.problem || providedFacts.approach ||
+    (providedFacts.outcomes && providedFacts.outcomes.length > 0)
+  );
+  if (hasProvidedFacts) {
+    confidence = 'high';
+  } else if (extractedProblem && extractedApproach && extractedOutcomes.length > 0) {
+    confidence = 'medium';
+  }
 
   return {
-    content_type: contentType,
-    suggested_title: suggestedTitle,
-    suggested_excerpt: suggestedExcerpt,
-    detected_topics: detectedTopics.slice(0, 10),
-    key_phrases: keyPhrases.slice(0, 10),
-    word_count: wordCount,
-    structure_hints: structureHints,
-    sections,
+    client_name: providedFacts?.client_name || null,
+    timeframe: providedFacts?.timeframe || null,
+    role: providedFacts?.role || null,
+    problem: providedFacts?.problem || extractedProblem,
+    approach: providedFacts?.approach || extractedApproach,
+    outcomes: providedFacts?.outcomes || extractedOutcomes.slice(0, 5),
+    metrics: providedFacts?.metrics || extractedMetrics.slice(0, 5),
+    extraction_confidence: confidence,
   };
 }
 
-function extractSections(lines: string[]): ContentSection[] {
-  const sections: ContentSection[] = [];
-  let currentParagraph: string[] = [];
-  let currentList: string[] = [];
-  let inList = false;
+/**
+ * Create an empty validation object
+ */
+function createValidation(): PlanValidation {
+  return {
+    is_valid: true,
+    errors: [],
+    warnings: [],
+    missing_required: [],
+    confidence_notes: [],
+  };
+}
 
-  for (const line of lines) {
-    const trimmed = line.trim();
+/**
+ * Generate the block tree for a Project using template v1
+ */
+function generateProjectBlockTree(
+  title: string,
+  facts: ExtractedFacts,
+  assets: PlannerAsset[],
+  allowlist: string[],
+  validation: PlanValidation
+): SerializedBlock[] {
+  const blocks: SerializedBlock[] = [];
 
-    // Check for markdown heading
-    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
-    if (headingMatch) {
-      // Flush current content
-      if (currentParagraph.length > 0) {
-        sections.push({ type: 'paragraph', content: currentParagraph.join(' ') });
-        currentParagraph = [];
-      }
-      if (currentList.length > 0) {
-        sections.push({ type: 'list', content: '', items: currentList });
-        currentList = [];
-        inList = false;
-      }
-      sections.push({
-        type: 'heading',
-        level: headingMatch[1].length,
-        content: headingMatch[2],
+  // Helper to create a block
+  const createBlock = (
+    blockName: string,
+    attrs: Record<string, unknown>,
+    innerHTML: string,
+    innerBlocks: SerializedBlock[] = []
+  ): SerializedBlock => {
+    if (!allowlist.includes(blockName)) {
+      validation.warnings.push({
+        code: 'BLOCK_NOT_ALLOWLISTED',
+        message: `Block ${blockName} is not in the allowlist, using core/paragraph instead`,
+        field: 'block_tree',
       });
-      continue;
+      return createBlock('core/paragraph', {}, `<p>${escapeHtml(innerHTML.replace(/<[^>]*>/g, ''))}</p>`, []);
     }
+    return {
+      blockName,
+      attrs,
+      innerBlocks,
+      innerHTML,
+      innerContent: [innerHTML],
+    };
+  };
 
-    // Check for ALL CAPS heading
-    if (/^[A-Z][A-Z\s]{3,}$/.test(trimmed) && trimmed.length < 100) {
-      if (currentParagraph.length > 0) {
-        sections.push({ type: 'paragraph', content: currentParagraph.join(' ') });
-        currentParagraph = [];
+  // 1. Hero/Overview section
+  blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Overview</h2>'));
+
+  // Create overview paragraph from available facts
+  const overviewParts: string[] = [];
+  if (facts.client_name) overviewParts.push(`Client: ${facts.client_name}`);
+  if (facts.timeframe) overviewParts.push(`Timeframe: ${facts.timeframe}`);
+  if (facts.role) overviewParts.push(`Role: ${facts.role}`);
+  const overviewText = overviewParts.length > 0
+    ? overviewParts.join('. ') + '.'
+    : 'Project overview to be added.';
+  blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(overviewText)}</p>`));
+
+  // 2. Problem/Challenge section
+  blocks.push(createBlock('core/heading', { level: 2 }, '<h2>The Challenge</h2>'));
+  if (facts.problem) {
+    blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(facts.problem)}</p>`));
+  } else {
+    blocks.push(createBlock('core/paragraph', {}, '<p>[Challenge description to be added]</p>'));
+  }
+
+  // 3. Approach section
+  blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Our Approach</h2>'));
+  if (facts.approach) {
+    blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(facts.approach)}</p>`));
+  } else {
+    blocks.push(createBlock('core/paragraph', {}, '<p>[Approach description to be added]</p>'));
+  }
+
+  // 4. Outcomes section
+  blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Results & Outcomes</h2>'));
+  if (facts.outcomes.length > 0) {
+    const listItems: SerializedBlock[] = facts.outcomes.map(outcome =>
+      createBlock('core/list-item', {}, `<li>${escapeHtml(outcome)}</li>`)
+    );
+    // Add metrics if available
+    if (facts.metrics.length > 0) {
+      for (const metric of facts.metrics) {
+        listItems.push(createBlock('core/list-item', {}, `<li>${escapeHtml(metric)}</li>`));
       }
-      sections.push({ type: 'heading', level: 2, content: trimmed });
-      continue;
     }
-
-    // Check for list item
-    const listMatch = trimmed.match(/^[\-\*•]\s+(.+)$/) || trimmed.match(/^\d+[\.\)]\s+(.+)$/);
-    if (listMatch) {
-      if (currentParagraph.length > 0) {
-        sections.push({ type: 'paragraph', content: currentParagraph.join(' ') });
-        currentParagraph = [];
-      }
-      inList = true;
-      currentList.push(listMatch[1]);
-      continue;
-    }
-
-    // Check for quote
-    if (trimmed.startsWith('>')) {
-      if (currentParagraph.length > 0) {
-        sections.push({ type: 'paragraph', content: currentParagraph.join(' ') });
-        currentParagraph = [];
-      }
-      sections.push({ type: 'quote', content: trimmed.replace(/^>\s*/, '') });
-      continue;
-    }
-
-    // Regular text
-    if (inList && currentList.length > 0) {
-      sections.push({ type: 'list', content: '', items: currentList });
-      currentList = [];
-      inList = false;
-    }
-    if (trimmed.length > 0) {
-      currentParagraph.push(trimmed);
-    } else if (currentParagraph.length > 0) {
-      sections.push({ type: 'paragraph', content: currentParagraph.join(' ') });
-      currentParagraph = [];
-    }
+    const listHtml = '<ul>' + listItems.map(li => li.innerHTML).join('') + '</ul>';
+    blocks.push(createBlock('core/list', { ordered: false }, listHtml, listItems));
+  } else {
+    // Placeholder for outcomes
+    blocks.push(createBlock('core/paragraph', {}, '<p>[Outcomes to be added]</p>'));
+    validation.confidence_notes.push('No outcomes provided - added placeholder block');
   }
 
-  // Flush remaining content
-  if (currentParagraph.length > 0) {
-    sections.push({ type: 'paragraph', content: currentParagraph.join(' ') });
-  }
-  if (currentList.length > 0) {
-    sections.push({ type: 'list', content: '', items: currentList });
-  }
+  // 5. Artifacts section (if assets exist)
+  if (assets.length > 0) {
+    blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Project Artifacts</h2>'));
 
-  return sections;
-}
+    const imageAssets = assets.filter(a => a.type === 'image');
+    if (imageAssets.length === 1) {
+      // Single image
+      blocks.push(createBlock('core/image', {
+        url: imageAssets[0].source_value,
+        alt: imageAssets[0].caption || 'Project image',
+        caption: imageAssets[0].caption || '',
+      }, `<figure class="wp-block-image"><img src="${escapeHtml(imageAssets[0].source_value)}" alt="${escapeHtml(imageAssets[0].caption || 'Project image')}"/></figure>`));
+    } else if (imageAssets.length > 1) {
+      // Gallery
+      const galleryImages = imageAssets.map((a, i) => ({
+        url: a.source_value,
+        alt: a.caption || `Project image ${i + 1}`,
+      }));
+      blocks.push(createBlock('core/gallery', {
+        images: galleryImages,
+        columns: Math.min(3, imageAssets.length),
+      }, `<figure class="wp-block-gallery has-nested-images columns-${Math.min(3, imageAssets.length)}"><!-- Gallery images --></figure>`));
+    }
 
-function extractKeyPhrases(input: string): string[] {
-  // Simple key phrase extraction based on word frequency
-  const words = input.toLowerCase().replace(/[^\w\s]/g, '').split(/\s+/);
-  const stopWords = new Set(['the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'from', 'as', 'is', 'was', 'are', 'were', 'been', 'be', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'must', 'shall', 'can', 'this', 'that', 'these', 'those', 'i', 'you', 'he', 'she', 'it', 'we', 'they', 'what', 'which', 'who', 'when', 'where', 'why', 'how', 'all', 'each', 'every', 'both', 'few', 'more', 'most', 'other', 'some', 'such', 'no', 'not', 'only', 'own', 'same', 'so', 'than', 'too', 'very', 'just', 'also', 'now', 'here', 'there', 'then', 'once', 'if', 'because', 'about', 'into', 'through', 'during', 'before', 'after', 'above', 'below', 'between', 'under', 'again', 'further', 'while', 'being', 'having', 'doing', 'your', 'our', 'their', 'its', 'his', 'her', 'my']);
-
-  const wordFreq = new Map<string, number>();
-  for (const word of words) {
-    if (word.length > 3 && !stopWords.has(word)) {
-      wordFreq.set(word, (wordFreq.get(word) || 0) + 1);
+    // Handle video assets
+    const videoAssets = assets.filter(a => a.type === 'video');
+    for (const video of videoAssets) {
+      blocks.push(createBlock('core/video', {
+        src: video.source_value,
+        caption: video.caption || '',
+      }, `<figure class="wp-block-video"><video src="${escapeHtml(video.source_value)}"></video></figure>`));
     }
   }
 
-  // Get top frequent words as key phrases
-  const sorted = Array.from(wordFreq.entries())
-    .filter(([_, count]) => count >= 2)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 15)
-    .map(([word]) => word);
-
-  return sorted;
-}
-
-function extractTopics(input: string): string[] {
-  // Find capitalized words/phrases that might be topics
-  const topicMatches = input.match(/\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b/g) || [];
-  const topicFreq = new Map<string, number>();
-
-  for (const topic of topicMatches) {
-    if (topic.length > 2) {
-      topicFreq.set(topic, (topicFreq.get(topic) || 0) + 1);
-    }
-  }
-
-  return Array.from(topicFreq.entries())
-    .filter(([_, count]) => count >= 2)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 10)
-    .map(([topic]) => topic);
-}
-
-function generateTitle(sections: ContentSection[], input: string): string {
-  // Use first heading if available
-  const firstHeading = sections.find(s => s.type === 'heading');
-  if (firstHeading) {
-    return firstHeading.content;
-  }
-
-  // Otherwise use first sentence
-  const firstSentence = input.match(/^[^.!?]+[.!?]/);
-  if (firstSentence && firstSentence[0].length < 100) {
-    return firstSentence[0].replace(/[.!?]$/, '');
-  }
-
-  // Fallback to first N words
-  const words = input.split(/\s+/).slice(0, 8);
-  return words.join(' ') + '...';
-}
-
-function generateExcerpt(sections: ContentSection[], input: string): string {
-  // Use first paragraph
-  const firstParagraph = sections.find(s => s.type === 'paragraph');
-  if (firstParagraph) {
-    const excerpt = firstParagraph.content.slice(0, 200);
-    return excerpt.length < firstParagraph.content.length ? excerpt + '...' : excerpt;
-  }
-
-  // Fallback to first 200 chars
-  return input.slice(0, 200).replace(/\s+/g, ' ').trim() + '...';
-}
-
-interface BlockPlanType {
-  block_name: string;
-  content?: string;
-  attributes?: Record<string, unknown>;
-  inner_blocks?: BlockPlanType[];
-}
-
-function generateBlockPlan(input: string, analysis: ContentAnalysisResult): BlockPlanType[] {
-  const blocks: BlockPlanType[] = [];
-
-  for (const section of analysis.sections) {
-    switch (section.type) {
-      case 'heading':
-        blocks.push({
-          block_name: 'core/heading',
-          content: section.content,
-          attributes: { level: section.level || 2 },
-        });
-        break;
-
-      case 'paragraph':
-        blocks.push({
-          block_name: 'core/paragraph',
-          content: section.content,
-        });
-        break;
-
-      case 'list':
-        if (section.items && section.items.length > 0) {
-          blocks.push({
-            block_name: 'core/list',
-            attributes: { ordered: false },
-            inner_blocks: section.items.map(item => ({
-              block_name: 'core/list-item',
-              content: item,
-            })),
-          });
-        }
-        break;
-
-      case 'quote':
-        blocks.push({
-          block_name: 'core/quote',
-          content: section.content,
-        });
-        break;
-
-      case 'code':
-        blocks.push({
-          block_name: 'core/code',
-          content: section.content,
-        });
-        break;
-    }
-  }
+  // 6. Capabilities section
+  blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Capabilities</h2>'));
+  blocks.push(createBlock('core/paragraph', {}, '<p>Learn more about our capabilities and how we can help with your project.</p>'));
 
   return blocks;
 }
 
-function blocksToGutenbergHtml(blocks: BlockPlanType[]): string {
-  const htmlParts: string[] = [];
+/**
+ * Build ACF payload from extracted facts
+ */
+function buildAcfPayload(
+  facts: ExtractedFacts,
+  intent: 'case_study' | 'announcement' | 'thought_leadership'
+): Record<string, unknown> {
+  const acf: Record<string, unknown> = {};
 
-  for (const block of blocks) {
-    switch (block.block_name) {
-      case 'core/heading': {
-        const level = (block.attributes?.level as number) || 2;
-        htmlParts.push(`<!-- wp:heading {"level":${level}} -->`);
-        htmlParts.push(`<h${level}>${escapeHtml(block.content || '')}</h${level}>`);
-        htmlParts.push(`<!-- /wp:heading -->`);
-        break;
+  // Map facts to common ACF field names (these will be validated against schema)
+  if (facts.client_name) acf['client_name'] = facts.client_name;
+  if (facts.timeframe) acf['project_timeline'] = facts.timeframe;
+  if (facts.role) acf['our_role'] = facts.role;
+  if (facts.problem) acf['challenge'] = facts.problem;
+  if (facts.approach) acf['solution'] = facts.approach;
+  if (facts.outcomes.length > 0) acf['outcomes'] = facts.outcomes;
+  if (facts.metrics.length > 0) acf['metrics'] = facts.metrics;
+
+  // Set intent-based fields
+  acf['project_type'] = intent;
+
+  return acf;
+}
+
+/**
+ * Validate ACF payload against schema
+ */
+function validateAcfPayload(
+  payload: Record<string, unknown>,
+  schema: WPACFResponse,
+  validation: PlanValidation
+): void {
+  for (const fieldGroup of schema.field_groups) {
+    for (const field of fieldGroup.fields) {
+      // Check required fields
+      if (field.required && !(field.name in payload)) {
+        validation.missing_required.push(`acf.${field.name}`);
+        validation.warnings.push({
+          code: 'MISSING_ACF_FIELD',
+          message: `Required ACF field "${field.label}" is missing`,
+          field: `acf.${field.name}`,
+          suggestion: `Provide a value for ${field.name}`,
+        });
       }
 
-      case 'core/paragraph':
-        htmlParts.push(`<!-- wp:paragraph -->`);
-        htmlParts.push(`<p>${escapeHtml(block.content || '')}</p>`);
-        htmlParts.push(`<!-- /wp:paragraph -->`);
-        break;
+      // Validate field types if value is present
+      if (field.name in payload) {
+        const value = payload[field.name];
 
-      case 'core/list': {
-        const ordered = block.attributes?.ordered as boolean;
-        const tag = ordered ? 'ol' : 'ul';
-        htmlParts.push(`<!-- wp:list ${ordered ? '{"ordered":true}' : ''} -->`);
-        htmlParts.push(`<${tag}>`);
-        if (block.inner_blocks) {
-          for (const item of block.inner_blocks) {
-            htmlParts.push(`<!-- wp:list-item -->`);
-            htmlParts.push(`<li>${escapeHtml(item.content || '')}</li>`);
-            htmlParts.push(`<!-- /wp:list-item -->`);
-          }
+        switch (field.type) {
+          case 'text':
+          case 'textarea':
+          case 'wysiwyg':
+            if (typeof value !== 'string') {
+              validation.errors.push({
+                code: 'INVALID_ACF_TYPE',
+                message: `ACF field "${field.name}" should be a string`,
+                field: `acf.${field.name}`,
+              });
+            }
+            break;
+          case 'number':
+            if (typeof value !== 'number') {
+              validation.errors.push({
+                code: 'INVALID_ACF_TYPE',
+                message: `ACF field "${field.name}" should be a number`,
+                field: `acf.${field.name}`,
+              });
+            }
+            break;
+          case 'repeater':
+            if (!Array.isArray(value)) {
+              validation.errors.push({
+                code: 'INVALID_ACF_TYPE',
+                message: `ACF field "${field.name}" should be an array`,
+                field: `acf.${field.name}`,
+              });
+            }
+            break;
         }
-        htmlParts.push(`</${tag}>`);
-        htmlParts.push(`<!-- /wp:list -->`);
-        break;
       }
+    }
+  }
+}
 
-      case 'core/quote':
-        htmlParts.push(`<!-- wp:quote -->`);
-        htmlParts.push(`<blockquote class="wp-block-quote"><p>${escapeHtml(block.content || '')}</p></blockquote>`);
-        htmlParts.push(`<!-- /wp:quote -->`);
-        break;
+/**
+ * Build taxonomy suggestions by checking existing terms
+ */
+async function buildTaxonomySuggestions(
+  wpClient: import('../wordpress/client').WordPressClient,
+  providedTaxonomies?: {
+    capability?: string[];
+    industry?: string[];
+    post_tag?: string[];
+  },
+  facts?: ExtractedFacts
+): Promise<{
+  capability?: TaxonomySuggestion[];
+  industry?: TaxonomySuggestion[];
+  post_tag?: TaxonomySuggestion[];
+}> {
+  const suggestions: {
+    capability?: TaxonomySuggestion[];
+    industry?: TaxonomySuggestion[];
+    post_tag?: TaxonomySuggestion[];
+  } = {};
 
-      case 'core/code':
-        htmlParts.push(`<!-- wp:code -->`);
-        htmlParts.push(`<pre class="wp-block-code"><code>${escapeHtml(block.content || '')}</code></pre>`);
-        htmlParts.push(`<!-- /wp:code -->`);
-        break;
+  const taxonomiesToCheck = ['capability', 'industry', 'post_tag'] as const;
+
+  for (const taxonomy of taxonomiesToCheck) {
+    const termNames = providedTaxonomies?.[taxonomy] || [];
+    if (termNames.length === 0) continue;
+
+    const termSuggestions: TaxonomySuggestion[] = [];
+
+    // Try to find existing terms
+    try {
+      const existingTerms = await wpClient.getTerms(taxonomy, { per_page: 100 });
+      const existingTermMap = new Map(
+        existingTerms.terms.map(t => [t.name.toLowerCase(), t])
+      );
+
+      for (const termName of termNames) {
+        const existing = existingTermMap.get(termName.toLowerCase());
+        if (existing) {
+          termSuggestions.push({
+            term_id: existing.id,
+            term_name: existing.name,
+            term_slug: existing.slug,
+            is_new: false,
+            confidence: 'high',
+          });
+        } else {
+          termSuggestions.push({
+            term_name: termName,
+            term_slug: slugify(termName),
+            is_new: true,
+            confidence: 'medium',
+          });
+        }
+      }
+    } catch {
+      // If we can't fetch terms, mark all as potentially new
+      for (const termName of termNames) {
+        termSuggestions.push({
+          term_name: termName,
+          term_slug: slugify(termName),
+          is_new: true,
+          confidence: 'low',
+        });
+      }
+    }
+
+    if (termSuggestions.length > 0) {
+      suggestions[taxonomy] = termSuggestions;
     }
   }
 
-  return htmlParts.join('\n\n');
+  return suggestions;
 }
 
+/**
+ * Build media placement plan
+ */
+function buildMediaPlan(
+  assets: PlannerAsset[],
+  blockTree: SerializedBlock[],
+  validation: PlanValidation
+): MediaPlacement[] {
+  const placements: MediaPlacement[] = [];
+
+  // Find the artifacts section in block tree
+  let artifactsBlockIndex = -1;
+  for (let i = 0; i < blockTree.length; i++) {
+    if (blockTree[i].innerHTML.includes('Project Artifacts')) {
+      artifactsBlockIndex = i;
+      break;
+    }
+  }
+
+  // First image could be featured
+  let hasFeatured = false;
+
+  for (let i = 0; i < assets.length; i++) {
+    const asset = assets[i];
+
+    // Determine usage
+    let usage: 'inline' | 'gallery' | 'featured' = 'inline';
+    if (!hasFeatured && asset.type === 'image' && i === 0) {
+      usage = 'featured';
+      hasFeatured = true;
+    } else if (asset.type === 'image' && assets.filter(a => a.type === 'image').length > 1) {
+      usage = 'gallery';
+    }
+
+    // Generate alt text suggestion
+    let suggestedAlt = asset.caption || asset.notes || '';
+    if (!suggestedAlt) {
+      suggestedAlt = `Project ${asset.type} ${i + 1}`;
+      validation.confidence_notes.push(`Asset ${i} has no caption/notes - generated generic alt text`);
+    }
+
+    placements.push({
+      asset_index: i,
+      block_path: artifactsBlockIndex >= 0 ? `block_tree[${artifactsBlockIndex + 1 + i}]` : `block_tree[${blockTree.length}]`,
+      usage,
+      suggested_alt: suggestedAlt,
+      suggested_caption: asset.caption || '',
+    });
+  }
+
+  return placements;
+}
+
+/**
+ * Serialize block tree to Gutenberg HTML
+ */
+function serializeBlockTree(blocks: SerializedBlock[]): string {
+  const parts: string[] = [];
+
+  for (const block of blocks) {
+    const attrsJson = Object.keys(block.attrs).length > 0 ? ` ${JSON.stringify(block.attrs)}` : '';
+
+    // Opening comment
+    parts.push(`<!-- wp:${block.blockName.replace('core/', '')}${attrsJson} -->`);
+
+    // Inner content
+    parts.push(block.innerHTML);
+
+    // Recurse for inner blocks
+    if (block.innerBlocks.length > 0) {
+      parts.push(serializeBlockTree(block.innerBlocks));
+    }
+
+    // Closing comment
+    parts.push(`<!-- /wp:${block.blockName.replace('core/', '')} -->`);
+    parts.push('');
+  }
+
+  return parts.join('\n');
+}
+
+/**
+ * Escape HTML entities
+ */
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -2311,6 +2684,9 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#039;');
 }
 
+/**
+ * Convert text to URL-safe slug
+ */
 function slugify(text: string): string {
   return text
     .toLowerCase()
@@ -2319,38 +2695,6 @@ function slugify(text: string): string {
     .replace(/-+/g, '-')
     .trim()
     .slice(0, 50);
-}
-
-function extractTaxonomySuggestions(analysis: ContentAnalysisResult): {
-  categories?: Array<{ term_name: string; is_new: boolean; confidence: 'high' | 'medium' | 'low'; reasoning: string }>;
-  tags?: Array<{ term_name: string; is_new: boolean; confidence: 'high' | 'medium' | 'low'; reasoning: string }>;
-} {
-  const taxonomies: {
-    categories?: Array<{ term_name: string; is_new: boolean; confidence: 'high' | 'medium' | 'low'; reasoning: string }>;
-    tags?: Array<{ term_name: string; is_new: boolean; confidence: 'high' | 'medium' | 'low'; reasoning: string }>;
-  } = {};
-
-  // Suggest categories from detected topics
-  if (analysis.detected_topics.length > 0) {
-    taxonomies.categories = analysis.detected_topics.slice(0, 3).map(topic => ({
-      term_name: topic,
-      is_new: true, // Assume new since we don't have WP context
-      confidence: 'medium' as const,
-      reasoning: 'Detected as a prominent topic in the content',
-    }));
-  }
-
-  // Suggest tags from key phrases
-  if (analysis.key_phrases.length > 0) {
-    taxonomies.tags = analysis.key_phrases.slice(0, 8).map(phrase => ({
-      term_name: phrase,
-      is_new: true,
-      confidence: 'medium' as const,
-      reasoning: 'Frequently occurring term in the content',
-    }));
-  }
-
-  return taxonomies;
 }
 
 /**
