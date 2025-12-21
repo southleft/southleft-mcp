@@ -19,10 +19,8 @@ preview_id = "d79e5e906ce441fca80befaee165ad98"
 # KV Namespace for audit logs and rate limiting
 [[kv_namespaces]]
 binding = "AUDIT_LOGS"
-id = "PLACEHOLDER_AUDIT_LOGS_ID"
-preview_id = "PLACEHOLDER_AUDIT_LOGS_PREVIEW_ID"
-# Note: Create this namespace with: wrangler kv:namespace create "AUDIT_LOGS"
-# Then update the IDs above
+id = "37bc005fdfb745a4b6cd1b6b083166e8"
+preview_id = "1117e996de184471a285d827bbf99288"
 
 # Environment variables (non-secret)
 [vars]
