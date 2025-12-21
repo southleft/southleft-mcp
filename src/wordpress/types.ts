@@ -281,13 +281,26 @@ export interface WPError {
 // ============================================
 
 /**
+ * Supported post types for the planner
+ */
+export type PlannerPostType = 'project' | 'post' | 'page';
+
+/**
+ * Intent options per post type
+ */
+export type ProjectIntent = 'case_study' | 'announcement' | 'thought_leadership';
+export type PostIntent = 'how_to' | 'opinion' | 'news' | 'tutorial' | 'listicle';
+export type PageIntent = 'landing' | 'about' | 'contact' | 'services' | 'resources';
+export type PlannerIntent = ProjectIntent | PostIntent | PageIntent;
+
+/**
  * Input schema for plan_compose_content tool.
  * Structured input with facts, assets, and taxonomy suggestions.
  */
 export interface PlannerInput {
-  post_type: 'project'; // v1: project CPT only
+  post_type: PlannerPostType;
   title: string;
-  intent: 'case_study' | 'announcement' | 'thought_leadership';
+  intent: PlannerIntent;
   raw_text: string; // Full notes/transcript
 
   // Structured facts (can be extracted from raw_text if missing)
@@ -379,8 +392,8 @@ export const SEO_LIMITS = {
  * This is a deterministic, validated plan ready for content_create_from_plan.
  */
 export interface ContentPlan {
-  template_id: string; // e.g., "project_template_v1"
-  post_type: 'project';
+  template_id: string; // e.g., "project_template_v1", "post_template_v1", "page_template_v1"
+  post_type: PlannerPostType;
   title: string;
   slug: string;
 
@@ -553,6 +566,90 @@ export const PROJECT_TEMPLATE_V1: ProjectTemplateSection[] = [
   { id: 'artifacts', heading: 'Project Artifacts', heading_level: 2, required: false, content_type: 'media' },
   { id: 'capabilities', heading: 'Capabilities', heading_level: 2, required: false, content_type: 'cta' },
 ];
+
+// ============================================
+// POST (ARTICLE) TEMPLATE v1
+// ============================================
+
+/**
+ * Article/blog post template sections.
+ * Standard structure: intro, body sections, conclusion.
+ */
+export interface PostTemplateSection {
+  id: string;
+  heading?: string; // Optional, intro may not have heading
+  heading_level?: 2 | 3;
+  required: boolean;
+  content_type: 'paragraph' | 'list' | 'media' | 'quote' | 'cta';
+  is_intro?: boolean;
+  is_conclusion?: boolean;
+}
+
+export const POST_TEMPLATE_V1: PostTemplateSection[] = [
+  { id: 'intro', required: true, content_type: 'paragraph', is_intro: true },
+  { id: 'main_content', heading: 'Key Points', heading_level: 2, required: true, content_type: 'paragraph' },
+  { id: 'supporting', heading: 'Details', heading_level: 2, required: false, content_type: 'paragraph' },
+  { id: 'media_section', required: false, content_type: 'media' },
+  { id: 'conclusion', heading: 'Summary', heading_level: 2, required: true, content_type: 'paragraph', is_conclusion: true },
+  { id: 'cta', required: false, content_type: 'cta' },
+];
+
+/**
+ * Intent-specific variations for articles
+ */
+export const POST_INTENT_HEADINGS: Record<PostIntent, { main: string; supporting: string; conclusion: string }> = {
+  how_to: { main: 'Steps', supporting: 'Tips & Best Practices', conclusion: 'Wrapping Up' },
+  opinion: { main: 'My Take', supporting: 'Counterpoints', conclusion: 'Final Thoughts' },
+  news: { main: 'What Happened', supporting: 'Context', conclusion: 'What\'s Next' },
+  tutorial: { main: 'Getting Started', supporting: 'Advanced Topics', conclusion: 'Next Steps' },
+  listicle: { main: 'The List', supporting: 'Honorable Mentions', conclusion: 'The Bottom Line' },
+};
+
+// ============================================
+// PAGE (LANDING) TEMPLATE v1
+// ============================================
+
+/**
+ * Landing page template sections.
+ * Standard structure: hero, benefits, proof, CTA.
+ */
+export interface PageTemplateSection {
+  id: string;
+  heading?: string;
+  heading_level?: 2 | 3;
+  required: boolean;
+  content_type: 'paragraph' | 'list' | 'media' | 'testimonial' | 'cta' | 'hero';
+  layout?: 'columns' | 'stack';
+}
+
+export const PAGE_TEMPLATE_V1: PageTemplateSection[] = [
+  { id: 'hero', required: true, content_type: 'hero' },
+  { id: 'value_proposition', heading: 'Why Choose Us', heading_level: 2, required: true, content_type: 'paragraph' },
+  { id: 'features', heading: 'What We Offer', heading_level: 2, required: false, content_type: 'list', layout: 'columns' },
+  { id: 'proof', heading: 'Trusted By', heading_level: 2, required: false, content_type: 'testimonial' },
+  { id: 'media_section', required: false, content_type: 'media' },
+  { id: 'cta', heading: 'Get Started', heading_level: 2, required: true, content_type: 'cta' },
+];
+
+/**
+ * Intent-specific variations for pages
+ */
+export const PAGE_INTENT_HEADINGS: Record<PageIntent, { value: string; features: string; cta: string }> = {
+  landing: { value: 'Why Choose Us', features: 'What We Offer', cta: 'Get Started Today' },
+  about: { value: 'Our Story', features: 'Our Values', cta: 'Work With Us' },
+  contact: { value: 'Get in Touch', features: 'How to Reach Us', cta: 'Send a Message' },
+  services: { value: 'Our Expertise', features: 'Services', cta: 'Request a Quote' },
+  resources: { value: 'Resources', features: 'Categories', cta: 'Explore More' },
+};
+
+/**
+ * Template registry mapping post types to templates
+ */
+export const TEMPLATE_REGISTRY = {
+  project: { template: PROJECT_TEMPLATE_V1, template_id: 'project_template_v1' },
+  post: { template: POST_TEMPLATE_V1, template_id: 'post_template_v1' },
+  page: { template: PAGE_TEMPLATE_V1, template_id: 'page_template_v1' },
+} as const;
 
 // ============================================
 // CONTENT CREATE FROM PLAN (Milestone 3.5)

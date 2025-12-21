@@ -16,6 +16,11 @@ import {
   PLANNER_BLOCK_ALLOWLIST_V1,
   PLANNER_BLOCK_DENYLIST,
   PROJECT_TEMPLATE_V1,
+  POST_TEMPLATE_V1,
+  PAGE_TEMPLATE_V1,
+  POST_INTENT_HEADINGS,
+  PAGE_INTENT_HEADINGS,
+  TEMPLATE_REGISTRY,
   SEO_LIMITS,
   type SerializedBlock,
   type ExtractedFacts,
@@ -27,6 +32,10 @@ import {
   type WPACFResponse,
   type SEOMetadata,
   type SEOValidation,
+  type PlannerPostType,
+  type PlannerIntent,
+  type PostIntent,
+  type PageIntent,
 } from '../wordpress/types.js';
 import { loadWorkersConfig } from './config.js';
 import { KVSessionStore } from './kv-session-store.js';
@@ -1890,19 +1899,22 @@ function registerWordPressTools(
 
   server.tool(
     'plan_compose_content',
-    `Create a deterministic content plan for a Project post type.
+    `Create a deterministic content plan for WordPress posts, pages, or projects.
 
 INPUT: Structured object with:
-- post_type: "project" (v1 only supports project CPT)
+- post_type: "project" | "post" | "page"
 - title: Post title
-- intent: "case_study" | "announcement" | "thought_leadership"
+- intent:
+  - project: "case_study" | "announcement" | "thought_leadership"
+  - post: "how_to" | "opinion" | "news" | "tutorial" | "listicle"
+  - page: "landing" | "about" | "contact" | "services" | "resources"
 - raw_text: Full notes/transcript
 - facts: { client_name, timeframe, role, problem, approach, outcomes[], metrics[] }
-- taxonomies: { capability[], industry[], post_tag[] }
+- taxonomies: { capability[], industry[], post_tag[], category[] }
 - assets: [{ source, source_value, type, caption?, notes? }]
 
 OUTPUT: ContentPlan with:
-- template_id: Template used (e.g., "project_template_v1")
+- template_id: Template used (e.g., "project_template_v1", "post_template_v1", "page_template_v1")
 - block_tree: Serialized Gutenberg blocks (allowlisted only)
 - acf_payload: Validated ACF fields
 - taxonomy_suggestions: Term suggestions with confidence
@@ -1911,9 +1923,16 @@ OUTPUT: ContentPlan with:
 
 This tool does NOT write to WordPress. Use content_create_from_plan to execute.`,
     {
-      post_type: z.literal('project').describe('Post type (v1: "project" only)'),
+      post_type: z.enum(['project', 'post', 'page']).describe('Post type'),
       title: z.string().describe('Post title'),
-      intent: z.enum(['case_study', 'announcement', 'thought_leadership']).describe('Content intent'),
+      intent: z.enum([
+        // Project intents
+        'case_study', 'announcement', 'thought_leadership',
+        // Post intents
+        'how_to', 'opinion', 'news', 'tutorial', 'listicle',
+        // Page intents
+        'landing', 'about', 'contact', 'services', 'resources'
+      ]).describe('Content intent (must match post_type)'),
       raw_text: z.string().describe('Full notes/transcript'),
       facts: z.object({
         client_name: z.string().optional().describe('Client name (can be anonymized)'),
@@ -1928,6 +1947,7 @@ This tool does NOT write to WordPress. Use content_create_from_plan to execute.`
         capability: z.array(z.string()).optional(),
         industry: z.array(z.string()).optional(),
         post_tag: z.array(z.string()).optional(),
+        category: z.array(z.string()).optional(), // for posts
       }).optional().describe('Taxonomy term suggestions'),
       assets: z.array(z.object({
         source: z.enum(['mcp-client-upload', 'url', 'wp-media-id']),
@@ -1962,6 +1982,26 @@ This tool does NOT write to WordPress. Use content_create_from_plan to execute.`
 
         // Build validation object
         const validation = createValidation();
+
+        // Validate intent matches post_type
+        const projectIntents = ['case_study', 'announcement', 'thought_leadership'];
+        const postIntents = ['how_to', 'opinion', 'news', 'tutorial', 'listicle'];
+        const pageIntents = ['landing', 'about', 'contact', 'services', 'resources'];
+
+        let intentValid = false;
+        if (post_type === 'project' && projectIntents.includes(intent)) intentValid = true;
+        if (post_type === 'post' && postIntents.includes(intent)) intentValid = true;
+        if (post_type === 'page' && pageIntents.includes(intent)) intentValid = true;
+
+        if (!intentValid) {
+          const validIntents = post_type === 'project' ? projectIntents : post_type === 'post' ? postIntents : pageIntents;
+          validation.errors.push({
+            code: 'INTENT_MISMATCH',
+            message: `Intent "${intent}" is not valid for post_type "${post_type}"`,
+            field: 'intent',
+            suggestion: `Valid intents for ${post_type}: ${validIntents.join(', ')}`,
+          });
+        }
 
         // Validate required facts
         if (!extractedFacts.problem) {
@@ -2001,8 +2041,8 @@ This tool does NOT write to WordPress. Use content_create_from_plan to execute.`
           validation.confidence_notes.push('No metrics provided - outcomes section will not include numbers');
         }
 
-        // Generate block tree using project template
-        const blockTree = generateProjectBlockTree(title, extractedFacts, assets || [], blockAllowlist, validation);
+        // Generate block tree using appropriate template based on post_type
+        const blockTree = generateBlockTree(post_type, title, extractedFacts, assets || [], blockAllowlist, validation, intent);
 
         // Build ACF payload (try to validate against schema)
         const acfPayload = buildAcfPayload(extractedFacts, intent);
@@ -2050,9 +2090,10 @@ This tool does NOT write to WordPress. Use content_create_from_plan to execute.`
         validation.is_valid = validation.errors.length === 0;
 
         // Build the plan
+        const templateInfo = TEMPLATE_REGISTRY[post_type];
         const plan: import('../wordpress/types').ContentPlan = {
-          template_id: 'project_template_v1',
-          post_type: 'project',
+          template_id: templateInfo.template_id,
+          post_type,
           title,
           slug: slugify(title),
           block_tree: blockTree,
@@ -2612,11 +2653,226 @@ function generateProjectBlockTree(
 }
 
 /**
+ * Generate the block tree for a Post (article) using template v1
+ */
+function generatePostBlockTree(
+  title: string,
+  facts: ExtractedFacts,
+  assets: PlannerAsset[],
+  allowlist: string[],
+  validation: PlanValidation,
+  intent: PostIntent
+): SerializedBlock[] {
+  const blocks: SerializedBlock[] = [];
+
+  // Helper to create a block
+  const createBlock = (
+    blockName: string,
+    attrs: Record<string, unknown>,
+    innerHTML: string,
+    innerBlocks: SerializedBlock[] = []
+  ): SerializedBlock => {
+    if (!allowlist.includes(blockName)) {
+      validation.warnings.push({
+        code: 'BLOCK_NOT_ALLOWLISTED',
+        message: `Block ${blockName} is not in the allowlist, using core/paragraph instead`,
+        field: 'block_tree',
+      });
+      return createBlock('core/paragraph', {}, `<p>${escapeHtml(innerHTML.replace(/<[^>]*>/g, ''))}</p>`, []);
+    }
+    return {
+      blockName,
+      attrs,
+      innerBlocks,
+      innerHTML,
+      innerContent: [innerHTML],
+    };
+  };
+
+  const headings = POST_INTENT_HEADINGS[intent];
+
+  // 1. Introduction (no heading, lead paragraph)
+  const introText = facts.problem || 'Introduction to be added.';
+  blocks.push(createBlock('core/paragraph', { className: 'has-large-font-size' }, `<p class="has-large-font-size">${escapeHtml(introText)}</p>`));
+
+  // 2. Main content section
+  blocks.push(createBlock('core/heading', { level: 2 }, `<h2>${escapeHtml(headings.main)}</h2>`));
+  if (facts.approach) {
+    blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(facts.approach)}</p>`));
+  } else {
+    blocks.push(createBlock('core/paragraph', {}, '<p>[Main content to be added]</p>'));
+  }
+
+  // 3. Supporting details (if outcomes exist, use as list)
+  if (facts.outcomes.length > 0) {
+    blocks.push(createBlock('core/heading', { level: 2 }, `<h2>${escapeHtml(headings.supporting)}</h2>`));
+    const listItems: SerializedBlock[] = facts.outcomes.map(outcome =>
+      createBlock('core/list-item', {}, `<li>${escapeHtml(outcome)}</li>`)
+    );
+    const listHtml = '<ul>' + listItems.map(li => li.innerHTML).join('') + '</ul>';
+    blocks.push(createBlock('core/list', { ordered: false }, listHtml, listItems));
+  }
+
+  // 4. Media section (if assets exist)
+  if (assets.length > 0) {
+    const imageAssets = assets.filter(a => a.type === 'image');
+    for (const img of imageAssets) {
+      blocks.push(createBlock('core/image', {
+        url: img.source_value,
+        alt: img.alt_text || img.caption || 'Article image',
+        caption: img.caption || '',
+      }, `<figure class="wp-block-image"><img src="${escapeHtml(img.source_value)}" alt="${escapeHtml(img.alt_text || img.caption || 'Article image')}"/></figure>`));
+    }
+  }
+
+  // 5. Conclusion
+  blocks.push(createBlock('core/heading', { level: 2 }, `<h2>${escapeHtml(headings.conclusion)}</h2>`));
+  if (facts.metrics.length > 0) {
+    blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(facts.metrics.join('. '))}</p>`));
+  } else {
+    blocks.push(createBlock('core/paragraph', {}, '<p>[Conclusion to be added]</p>'));
+  }
+
+  return blocks;
+}
+
+/**
+ * Generate the block tree for a Page (landing page) using template v1
+ */
+function generatePageBlockTree(
+  title: string,
+  facts: ExtractedFacts,
+  assets: PlannerAsset[],
+  allowlist: string[],
+  validation: PlanValidation,
+  intent: PageIntent
+): SerializedBlock[] {
+  const blocks: SerializedBlock[] = [];
+
+  // Helper to create a block
+  const createBlock = (
+    blockName: string,
+    attrs: Record<string, unknown>,
+    innerHTML: string,
+    innerBlocks: SerializedBlock[] = []
+  ): SerializedBlock => {
+    if (!allowlist.includes(blockName)) {
+      validation.warnings.push({
+        code: 'BLOCK_NOT_ALLOWLISTED',
+        message: `Block ${blockName} is not in the allowlist, using core/paragraph instead`,
+        field: 'block_tree',
+      });
+      return createBlock('core/paragraph', {}, `<p>${escapeHtml(innerHTML.replace(/<[^>]*>/g, ''))}</p>`, []);
+    }
+    return {
+      blockName,
+      attrs,
+      innerBlocks,
+      innerHTML,
+      innerContent: [innerHTML],
+    };
+  };
+
+  const headings = PAGE_INTENT_HEADINGS[intent];
+
+  // 1. Hero section (title + intro)
+  blocks.push(createBlock('core/heading', { level: 1 }, `<h1>${escapeHtml(title)}</h1>`));
+  const heroText = facts.problem || 'Welcome to our page. Learn more about what we offer.';
+  blocks.push(createBlock('core/paragraph', { className: 'has-large-font-size' }, `<p class="has-large-font-size">${escapeHtml(heroText)}</p>`));
+
+  // 2. Value proposition section
+  blocks.push(createBlock('core/heading', { level: 2 }, `<h2>${escapeHtml(headings.value)}</h2>`));
+  if (facts.approach) {
+    blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(facts.approach)}</p>`));
+  } else {
+    blocks.push(createBlock('core/paragraph', {}, '<p>[Value proposition to be added]</p>'));
+  }
+
+  // 3. Features section (using columns if we have outcomes)
+  if (facts.outcomes.length > 0) {
+    blocks.push(createBlock('core/heading', { level: 2 }, `<h2>${escapeHtml(headings.features)}</h2>`));
+
+    // Create columns for features (up to 3)
+    const featureCols: SerializedBlock[] = [];
+    const displayOutcomes = facts.outcomes.slice(0, 3);
+    for (const outcome of displayOutcomes) {
+      const colInner = createBlock('core/paragraph', {}, `<p>${escapeHtml(outcome)}</p>`);
+      featureCols.push(createBlock('core/column', {}, '', [colInner]));
+    }
+
+    if (allowlist.includes('core/columns')) {
+      blocks.push(createBlock('core/columns', {}, '', featureCols));
+    } else {
+      // Fallback to list
+      const listItems: SerializedBlock[] = facts.outcomes.map(outcome =>
+        createBlock('core/list-item', {}, `<li>${escapeHtml(outcome)}</li>`)
+      );
+      const listHtml = '<ul>' + listItems.map(li => li.innerHTML).join('') + '</ul>';
+      blocks.push(createBlock('core/list', { ordered: false }, listHtml, listItems));
+    }
+  }
+
+  // 4. Media section (if assets exist)
+  if (assets.length > 0) {
+    const imageAssets = assets.filter(a => a.type === 'image');
+    if (imageAssets.length > 0) {
+      blocks.push(createBlock('core/image', {
+        url: imageAssets[0].source_value,
+        alt: imageAssets[0].alt_text || imageAssets[0].caption || 'Page image',
+        caption: imageAssets[0].caption || '',
+        align: 'wide',
+      }, `<figure class="wp-block-image alignwide"><img src="${escapeHtml(imageAssets[0].source_value)}" alt="${escapeHtml(imageAssets[0].alt_text || imageAssets[0].caption || 'Page image')}"/></figure>`));
+    }
+  }
+
+  // 5. Proof/testimonial section (using quote if metrics available)
+  if (facts.metrics.length > 0) {
+    blocks.push(createBlock('core/heading', { level: 2 }, '<h2>What Our Clients Say</h2>'));
+    blocks.push(createBlock('core/quote', {}, `<blockquote class="wp-block-quote"><p>${escapeHtml(facts.metrics[0])}</p></blockquote>`));
+  }
+
+  // 6. CTA section
+  blocks.push(createBlock('core/heading', { level: 2 }, `<h2>${escapeHtml(headings.cta)}</h2>`));
+  blocks.push(createBlock('core/paragraph', {}, '<p>Ready to get started? Contact us today to learn more.</p>'));
+
+  return blocks;
+}
+
+/**
+ * Route to the appropriate block tree generator based on post type
+ */
+function generateBlockTree(
+  postType: PlannerPostType,
+  title: string,
+  facts: ExtractedFacts,
+  assets: PlannerAsset[],
+  allowlist: string[],
+  validation: PlanValidation,
+  intent: PlannerIntent
+): SerializedBlock[] {
+  switch (postType) {
+    case 'project':
+      return generateProjectBlockTree(title, facts, assets, allowlist, validation);
+    case 'post':
+      return generatePostBlockTree(title, facts, assets, allowlist, validation, intent as PostIntent);
+    case 'page':
+      return generatePageBlockTree(title, facts, assets, allowlist, validation, intent as PageIntent);
+    default:
+      validation.errors.push({
+        code: 'UNKNOWN_POST_TYPE',
+        message: `Unknown post type: ${postType}`,
+        field: 'post_type',
+      });
+      return generateProjectBlockTree(title, facts, assets, allowlist, validation);
+  }
+}
+
+/**
  * Build ACF payload from extracted facts
  */
 function buildAcfPayload(
   facts: ExtractedFacts,
-  intent: 'case_study' | 'announcement' | 'thought_leadership'
+  intent: PlannerIntent
 ): Record<string, unknown> {
   const acf: Record<string, unknown> = {};
 

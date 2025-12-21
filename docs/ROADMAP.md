@@ -2,7 +2,7 @@
 
 > **Status**: Implementation Phase
 > **Last Updated**: 2024-12-20
-> **Current Version**: Milestone 7 Complete
+> **Current Version**: Milestone 8 Complete
 
 ## Overview
 
@@ -19,7 +19,7 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 - [x] **Milestone 5**: Asset Upload UX
 - [x] **Milestone 6**: Taxonomy & Term Matching Hardening
 - [x] **Milestone 7**: SEO & Yoast Metadata Support
-- [ ] **Milestone 8**: Multi-Post-Type Templates
+- [x] **Milestone 8**: Multi-Post-Type Templates
 - [ ] **Milestone 9**: Safety, Auditing, and Guardrails
 - [ ] **Milestone 10**: Developer Ergonomics & Documentation
 
@@ -170,29 +170,29 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 
 | ID | Task | Description | Acceptance Criteria | Status |
 |----|------|-------------|---------------------|--------|
-| 8.1 | Define Post (Article) Template v1 | Standard blog article structure | Template defined | Not Started |
-| 8.1.1 | - Research common article patterns | Intro, body sections, conclusion | Patterns documented | Not Started |
-| 8.1.2 | - Define template sections | Header, intro, body, conclusion | Sections in constant | Not Started |
-| 8.1.3 | - Define block allowlist for post | Subset appropriate for articles | Allowlist defined | Not Started |
-| 8.1.4 | - Add POST_TEMPLATE_V1 constant | In types.ts | Constant exported | Not Started |
-| 8.2 | Define Page (Landing) Template v1 | Landing page with CTA structure | Template defined | Not Started |
-| 8.2.1 | - Research landing page patterns | Hero, benefits, proof, CTA | Patterns documented | Not Started |
-| 8.2.2 | - Define template sections | Hero, value prop, proof, CTA | Sections in constant | Not Started |
-| 8.2.3 | - Define block allowlist for page | Include buttons, columns | Allowlist defined | Not Started |
-| 8.2.4 | - Add PAGE_TEMPLATE_V1 constant | In types.ts | Constant exported | Not Started |
-| 8.3 | Update Planner for Multi-Template | Route to correct template by post_type | Correct template used | Not Started |
-| 8.3.1 | - Add post_type to PlannerInput | Allow 'project' | 'post' | 'page' | Type updated | Not Started |
-| 8.3.2 | - Template selection logic | Switch on post_type | Correct template selected | Not Started |
-| 8.3.3 | - Block allowlist per post_type | Apply correct allowlist | Validation correct | Not Started |
-| 8.4 | Update Intent Options | Expand intent options per post_type | Intent appropriate for type | Not Started |
-| 8.4.1 | - Project intents | case_study, announcement, thought_leadership | Existing intents | Not Started |
-| 8.4.2 | - Post intents | how_to, opinion, news, tutorial | New intents | Not Started |
-| 8.4.3 | - Page intents | landing, about, contact, services | New intents | Not Started |
-| 8.5 | Test Suite for Templates | Tests for each post_type template | All tests pass | Not Started |
-| 8.5.1 | - Project template test | Existing tests still pass | Tests pass | Not Started |
-| 8.5.2 | - Post template test | New tests for article structure | Tests pass | Not Started |
-| 8.5.3 | - Page template test | New tests for landing structure | Tests pass | Not Started |
-| 8.6 | Update Documentation | Document new post types and templates | README updated | Not Started |
+| 8.1 | Define Post (Article) Template v1 | Standard blog article structure | Template defined | Complete |
+| 8.1.1 | - Research common article patterns | Intro, body sections, conclusion | Patterns documented | Complete |
+| 8.1.2 | - Define template sections | Header, intro, body, conclusion | Sections in constant | Complete |
+| 8.1.3 | - Define block allowlist for post | Subset appropriate for articles | Allowlist defined | Complete |
+| 8.1.4 | - Add POST_TEMPLATE_V1 constant | In types.ts | Constant exported | Complete |
+| 8.2 | Define Page (Landing) Template v1 | Landing page with CTA structure | Template defined | Complete |
+| 8.2.1 | - Research landing page patterns | Hero, benefits, proof, CTA | Patterns documented | Complete |
+| 8.2.2 | - Define template sections | Hero, value prop, proof, CTA | Sections in constant | Complete |
+| 8.2.3 | - Define block allowlist for page | Include buttons, columns | Allowlist defined | Complete |
+| 8.2.4 | - Add PAGE_TEMPLATE_V1 constant | In types.ts | Constant exported | Complete |
+| 8.3 | Update Planner for Multi-Template | Route to correct template by post_type | Correct template used | Complete |
+| 8.3.1 | - Add post_type to PlannerInput | Allow 'project' | 'post' | 'page' | Type updated | Complete |
+| 8.3.2 | - Template selection logic | Switch on post_type | Correct template selected | Complete |
+| 8.3.3 | - Block allowlist per post_type | Apply correct allowlist | Validation correct | Complete |
+| 8.4 | Update Intent Options | Expand intent options per post_type | Intent appropriate for type | Complete |
+| 8.4.1 | - Project intents | case_study, announcement, thought_leadership | Existing intents | Complete |
+| 8.4.2 | - Post intents | how_to, opinion, news, tutorial | New intents | Complete |
+| 8.4.3 | - Page intents | landing, about, contact, services | New intents | Complete |
+| 8.5 | Test Suite for Templates | Tests for each post_type template | All tests pass | Complete |
+| 8.5.1 | - Project template test | Existing tests still pass | Tests pass | Complete |
+| 8.5.2 | - Post template test | New tests for article structure | Tests pass | Complete |
+| 8.5.3 | - Page template test | New tests for landing structure | Tests pass | Complete |
+| 8.6 | Update Documentation | Document new post types and templates | README updated | Complete |
 
 ---
 
@@ -287,10 +287,10 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 | M5: Asset Upload | 6 | 15 | 21 | Complete |
 | M6: Taxonomy | 5 | 14 | 19 | Complete |
 | M7: SEO/Yoast | 5 | 12 | 17 | Complete |
-| M8: Multi-Template | 6 | 16 | 22 | Not Started |
+| M8: Multi-Template | 6 | 16 | 22 | Complete |
 | M9: Safety | 6 | 17 | 23 | Not Started |
 | M10: Documentation | 7 | 18 | 25 | Not Started |
-| **TOTAL** | **42** | **108** | **150** | **53% Complete** |
+| **TOTAL** | **42** | **108** | **150** | **68% Complete** |
 
 ---
 
