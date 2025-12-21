@@ -172,6 +172,101 @@ export interface WPPostsSearchParams {
   order?: 'asc' | 'desc';
 }
 
+// Post creation/update params
+export interface WPPostCreateParams {
+  title: string;
+  content?: string;
+  excerpt?: string;
+  status?: 'draft' | 'publish' | 'pending' | 'private' | 'future';
+  slug?: string;
+  author?: number;
+  featured_media?: number;
+  categories?: number[];
+  tags?: number[];
+  meta?: Record<string, unknown>;
+  acf?: Record<string, unknown>;
+  template?: string;
+  date?: string;
+}
+
+export interface WPPostUpdateParams extends Partial<WPPostCreateParams> {
+  id: number;
+}
+
+// Media types
+export interface WPMedia {
+  id: number;
+  date: string;
+  date_gmt: string;
+  modified: string;
+  modified_gmt: string;
+  slug: string;
+  status: string;
+  type: string;
+  link: string;
+  title: { rendered: string; raw?: string };
+  author: number;
+  description: { rendered: string; raw?: string };
+  caption: { rendered: string; raw?: string };
+  alt_text: string;
+  media_type: string;
+  mime_type: string;
+  media_details: {
+    width?: number;
+    height?: number;
+    file?: string;
+    sizes?: Record<string, {
+      file: string;
+      width: number;
+      height: number;
+      mime_type: string;
+      source_url: string;
+    }>;
+  };
+  post: number | null;
+  source_url: string;
+}
+
+export interface WPMediaUploadParams {
+  file: ArrayBuffer | Blob;
+  filename: string;
+  mime_type: string;
+  title?: string;
+  alt_text?: string;
+  caption?: string;
+  description?: string;
+}
+
+export interface WPMediaUpdateParams {
+  id: number;
+  title?: string;
+  alt_text?: string;
+  caption?: string;
+  description?: string;
+  post?: number | null;
+}
+
+// Taxonomy term types
+export interface WPTerm {
+  id: number;
+  count: number;
+  description: string;
+  link: string;
+  name: string;
+  slug: string;
+  taxonomy: string;
+  parent?: number;
+  meta?: Record<string, unknown>;
+}
+
+export interface WPTermCreateParams {
+  name: string;
+  slug?: string;
+  description?: string;
+  parent?: number;
+  meta?: Record<string, unknown>;
+}
+
 // Error response
 export interface WPError {
   code: string;

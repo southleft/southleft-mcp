@@ -1152,6 +1152,611 @@ function registerWordPressTools(
       }
     }
   );
+
+  // ============================================
+  // CONTENT WRITE TOOLS (require WordPress auth)
+  // All write operations support dry_run (default: true)
+  // ============================================
+
+  server.tool(
+    'content_create_post',
+    'Create a new WordPress post. By default, runs in dry_run mode which validates input and returns what would be created without actually creating it.',
+    {
+      post_type: z.string().optional().describe('Post type (default: "post")'),
+      title: z.string().describe('Post title'),
+      content: z.string().optional().describe('Post content (HTML or Gutenberg blocks)'),
+      excerpt: z.string().optional().describe('Post excerpt'),
+      status: z.enum(['draft', 'publish', 'pending', 'private', 'future']).optional().describe('Post status (default: "draft")'),
+      slug: z.string().optional().describe('URL slug'),
+      author: z.number().optional().describe('Author user ID'),
+      featured_media: z.number().optional().describe('Featured image media ID'),
+      categories: z.array(z.number()).optional().describe('Category IDs'),
+      tags: z.array(z.number()).optional().describe('Tag IDs'),
+      meta: z.record(z.unknown()).optional().describe('Post meta fields'),
+      acf: z.record(z.unknown()).optional().describe('ACF field values'),
+      template: z.string().optional().describe('Page template'),
+      date: z.string().optional().describe('Publish date (ISO 8601)'),
+      dry_run: z.boolean().optional().describe('If true (default), validates and returns preview without creating'),
+    },
+    async (params) => {
+      const { post_type, dry_run = true, ...postData } = params;
+      const postTypeName = post_type || 'post';
+
+      try {
+        const wpClient = createWPClient();
+
+        if (dry_run) {
+          // Validate the request would succeed
+          const validation = {
+            dry_run: true,
+            action: 'create',
+            post_type: postTypeName,
+            data: postData,
+            status: postData.status || 'draft',
+            message: 'Dry run complete. Set dry_run=false to actually create the post.',
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+        }
+
+        // Actually create the post
+        const post = await wpClient.createPost(postTypeName, {
+          title: postData.title,
+          content: postData.content,
+          excerpt: postData.excerpt,
+          status: postData.status || 'draft',
+          slug: postData.slug,
+          author: postData.author,
+          featured_media: postData.featured_media,
+          categories: postData.categories,
+          tags: postData.tags,
+          meta: postData.meta as Record<string, unknown>,
+          acf: postData.acf as Record<string, unknown>,
+          template: postData.template,
+          date: postData.date,
+        });
+
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    'content_update_post',
+    'Update an existing WordPress post. By default, runs in dry_run mode which validates input and returns what would be changed without actually updating.',
+    {
+      id: z.number().describe('Post ID to update'),
+      post_type: z.string().optional().describe('Post type (default: "post")'),
+      title: z.string().optional().describe('New post title'),
+      content: z.string().optional().describe('New post content'),
+      excerpt: z.string().optional().describe('New post excerpt'),
+      status: z.enum(['draft', 'publish', 'pending', 'private', 'future', 'trash']).optional().describe('New post status'),
+      slug: z.string().optional().describe('New URL slug'),
+      author: z.number().optional().describe('New author user ID'),
+      featured_media: z.number().optional().describe('New featured image media ID'),
+      categories: z.array(z.number()).optional().describe('New category IDs'),
+      tags: z.array(z.number()).optional().describe('New tag IDs'),
+      meta: z.record(z.unknown()).optional().describe('New post meta fields'),
+      acf: z.record(z.unknown()).optional().describe('New ACF field values'),
+      template: z.string().optional().describe('New page template'),
+      date: z.string().optional().describe('New publish date (ISO 8601)'),
+      dry_run: z.boolean().optional().describe('If true (default), validates and returns preview without updating'),
+    },
+    async (params) => {
+      const { id, post_type, dry_run = true, ...updateData } = params;
+      const postTypeName = post_type || 'post';
+
+      try {
+        const wpClient = createWPClient();
+
+        // First fetch the current post for comparison
+        const currentPost = await wpClient.getPost(postTypeName, id);
+
+        if (dry_run) {
+          const changes: Record<string, { from: unknown; to: unknown }> = {};
+          for (const [key, value] of Object.entries(updateData)) {
+            if (value !== undefined) {
+              const currentValue = (currentPost as Record<string, unknown>)[key];
+              changes[key] = { from: currentValue, to: value };
+            }
+          }
+
+          const validation = {
+            dry_run: true,
+            action: 'update',
+            post_id: id,
+            post_type: postTypeName,
+            current_title: typeof currentPost.title === 'object' ? currentPost.title.rendered : currentPost.title,
+            changes,
+            message: 'Dry run complete. Set dry_run=false to actually update the post.',
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+        }
+
+        // Actually update the post
+        const post = await wpClient.updatePost(postTypeName, {
+          id,
+          title: updateData.title,
+          content: updateData.content,
+          excerpt: updateData.excerpt,
+          status: updateData.status as 'draft' | 'publish' | 'pending' | 'private' | 'future',
+          slug: updateData.slug,
+          author: updateData.author,
+          featured_media: updateData.featured_media,
+          categories: updateData.categories,
+          tags: updateData.tags,
+          meta: updateData.meta as Record<string, unknown>,
+          acf: updateData.acf as Record<string, unknown>,
+          template: updateData.template,
+          date: updateData.date,
+        });
+
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    'content_delete_post',
+    'Delete a WordPress post (moves to trash by default). By default, runs in dry_run mode which shows what would be deleted without actually deleting.',
+    {
+      id: z.number().describe('Post ID to delete'),
+      post_type: z.string().optional().describe('Post type (default: "post")'),
+      force: z.boolean().optional().describe('If true, permanently delete (skip trash)'),
+      dry_run: z.boolean().optional().describe('If true (default), shows what would be deleted without deleting'),
+    },
+    async ({ id, post_type, force = false, dry_run = true }) => {
+      const postTypeName = post_type || 'post';
+
+      try {
+        const wpClient = createWPClient();
+
+        // Fetch post to show what would be deleted
+        const currentPost = await wpClient.getPost(postTypeName, id);
+
+        if (dry_run) {
+          const validation = {
+            dry_run: true,
+            action: force ? 'permanently_delete' : 'trash',
+            post_id: id,
+            post_type: postTypeName,
+            title: typeof currentPost.title === 'object' ? currentPost.title.rendered : currentPost.title,
+            status: currentPost.status,
+            message: `Dry run complete. Set dry_run=false to ${force ? 'permanently delete' : 'move to trash'}.`,
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+        }
+
+        // Actually delete the post
+        const result = await wpClient.deletePost(postTypeName, id, force);
+
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, ...result }, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    'content_set_status',
+    'Change the status of a WordPress post. By default, runs in dry_run mode.',
+    {
+      id: z.number().describe('Post ID'),
+      post_type: z.string().optional().describe('Post type (default: "post")'),
+      status: z.enum(['draft', 'publish', 'pending', 'private', 'trash']).describe('New status'),
+      dry_run: z.boolean().optional().describe('If true (default), shows what would change without changing'),
+    },
+    async ({ id, post_type, status, dry_run = true }) => {
+      const postTypeName = post_type || 'post';
+
+      try {
+        const wpClient = createWPClient();
+
+        // Fetch post to show current status
+        const currentPost = await wpClient.getPost(postTypeName, id);
+
+        if (dry_run) {
+          const validation = {
+            dry_run: true,
+            action: 'set_status',
+            post_id: id,
+            post_type: postTypeName,
+            title: typeof currentPost.title === 'object' ? currentPost.title.rendered : currentPost.title,
+            current_status: currentPost.status,
+            new_status: status,
+            message: 'Dry run complete. Set dry_run=false to actually change the status.',
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+        }
+
+        // Actually change the status
+        const post = await wpClient.setPostStatus(postTypeName, id, status);
+
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // ============================================
+  // TAXONOMY TOOLS
+  // ============================================
+
+  server.tool(
+    'taxonomy_list',
+    'List all taxonomies or taxonomies for a specific post type.',
+    {
+      post_type: z.string().optional().describe('Filter by post type'),
+    },
+    async ({ post_type }) => {
+      try {
+        const wpClient = createWPClient();
+        const taxonomies = await wpClient.getTaxonomies(post_type);
+        return { content: [{ type: 'text', text: JSON.stringify({ taxonomies, count: taxonomies.length }, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    'taxonomy_get_terms',
+    'Get terms for a taxonomy (e.g., categories, tags).',
+    {
+      taxonomy: z.string().describe('Taxonomy slug (e.g., "categories", "tags", "post_tag")'),
+      search: z.string().optional().describe('Search query'),
+      per_page: z.number().optional().describe('Results per page'),
+      page: z.number().optional().describe('Page number'),
+      parent: z.number().optional().describe('Filter by parent term ID'),
+      hide_empty: z.boolean().optional().describe('Hide terms with no posts'),
+    },
+    async ({ taxonomy, search, per_page, page, parent, hide_empty }) => {
+      try {
+        const wpClient = createWPClient();
+        const result = await wpClient.getTerms(taxonomy, { search, per_page, page, parent, hide_empty });
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    'taxonomy_create_term',
+    'Create a new term in a taxonomy. By default, runs in dry_run mode.',
+    {
+      taxonomy: z.string().describe('Taxonomy slug (e.g., "categories", "tags")'),
+      name: z.string().describe('Term name'),
+      slug: z.string().optional().describe('Term slug'),
+      description: z.string().optional().describe('Term description'),
+      parent: z.number().optional().describe('Parent term ID (for hierarchical taxonomies)'),
+      dry_run: z.boolean().optional().describe('If true (default), validates without creating'),
+    },
+    async ({ taxonomy, name, slug, description, parent, dry_run = true }) => {
+      try {
+        const wpClient = createWPClient();
+
+        if (dry_run) {
+          const validation = {
+            dry_run: true,
+            action: 'create_term',
+            taxonomy,
+            data: { name, slug, description, parent },
+            message: 'Dry run complete. Set dry_run=false to actually create the term.',
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+        }
+
+        const term = await wpClient.createTerm(taxonomy, { name, slug, description, parent });
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, term }, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    'taxonomy_set_terms',
+    'Set terms on a post (replaces existing terms for that taxonomy). By default, runs in dry_run mode.',
+    {
+      post_id: z.number().describe('Post ID'),
+      post_type: z.string().optional().describe('Post type (default: "post")'),
+      taxonomy: z.string().describe('Taxonomy slug (e.g., "categories", "tags")'),
+      term_ids: z.array(z.number()).describe('Term IDs to set'),
+      dry_run: z.boolean().optional().describe('If true (default), shows what would change without changing'),
+    },
+    async ({ post_id, post_type, taxonomy, term_ids, dry_run = true }) => {
+      const postTypeName = post_type || 'post';
+
+      try {
+        const wpClient = createWPClient();
+
+        // Fetch current post to show current terms
+        const currentPost = await wpClient.getPost(postTypeName, post_id);
+        const currentTerms = (currentPost as Record<string, unknown>)[taxonomy] as number[] | undefined;
+
+        if (dry_run) {
+          const validation = {
+            dry_run: true,
+            action: 'set_terms',
+            post_id,
+            post_type: postTypeName,
+            taxonomy,
+            current_term_ids: currentTerms || [],
+            new_term_ids: term_ids,
+            message: 'Dry run complete. Set dry_run=false to actually set the terms.',
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+        }
+
+        const post = await wpClient.setPostTerms(postTypeName, post_id, taxonomy, term_ids);
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // ============================================
+  // MEDIA TOOLS
+  // ============================================
+
+  server.tool(
+    'media_get',
+    'Get a media item by ID.',
+    {
+      id: z.number().describe('Media ID'),
+    },
+    async ({ id }) => {
+      try {
+        const wpClient = createWPClient();
+        const media = await wpClient.getMedia(id);
+        return { content: [{ type: 'text', text: JSON.stringify(media, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    'media_search',
+    'Search media library.',
+    {
+      search: z.string().optional().describe('Search query'),
+      per_page: z.number().optional().describe('Results per page'),
+      page: z.number().optional().describe('Page number'),
+      media_type: z.string().optional().describe('Filter by media type (image, video, audio, application)'),
+      mime_type: z.string().optional().describe('Filter by MIME type (e.g., "image/jpeg")'),
+    },
+    async ({ search, per_page, page, media_type, mime_type }) => {
+      try {
+        const wpClient = createWPClient();
+        const result = await wpClient.searchMedia({ search, per_page, page, media_type, mime_type });
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    'media_upload',
+    'Upload a media file to WordPress. By default, runs in dry_run mode which validates the upload parameters without actually uploading.',
+    {
+      file_base64: z.string().describe('Base64-encoded file content'),
+      filename: z.string().describe('Filename including extension (e.g., "photo.jpg")'),
+      mime_type: z.string().describe('MIME type (e.g., "image/jpeg", "image/png", "application/pdf")'),
+      title: z.string().optional().describe('Media title'),
+      alt_text: z.string().optional().describe('Alt text for images'),
+      caption: z.string().optional().describe('Media caption'),
+      description: z.string().optional().describe('Media description'),
+      dry_run: z.boolean().optional().describe('If true (default), validates without uploading'),
+    },
+    async ({ file_base64, filename, mime_type, title, alt_text, caption, description, dry_run = true }) => {
+      try {
+        if (dry_run) {
+          // Validate the base64 and estimate file size
+          const estimatedSize = Math.ceil(file_base64.length * 0.75);
+          const validation = {
+            dry_run: true,
+            action: 'upload_media',
+            filename,
+            mime_type,
+            estimated_size_bytes: estimatedSize,
+            metadata: { title, alt_text, caption, description },
+            message: 'Dry run complete. Set dry_run=false to actually upload the file.',
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+        }
+
+        // Decode base64 and upload
+        const binaryString = atob(file_base64);
+        const bytes = new Uint8Array(binaryString.length);
+        for (let i = 0; i < binaryString.length; i++) {
+          bytes[i] = binaryString.charCodeAt(i);
+        }
+
+        const wpClient = createWPClient();
+        const media = await wpClient.uploadMedia({
+          file: bytes.buffer,
+          filename,
+          mime_type,
+          title,
+          alt_text,
+          caption,
+          description,
+        });
+
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, media }, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    'media_update',
+    'Update media metadata. By default, runs in dry_run mode.',
+    {
+      id: z.number().describe('Media ID'),
+      title: z.string().optional().describe('New title'),
+      alt_text: z.string().optional().describe('New alt text'),
+      caption: z.string().optional().describe('New caption'),
+      description: z.string().optional().describe('New description'),
+      dry_run: z.boolean().optional().describe('If true (default), shows what would change without changing'),
+    },
+    async ({ id, title, alt_text, caption, description, dry_run = true }) => {
+      try {
+        const wpClient = createWPClient();
+
+        // Fetch current media for comparison
+        const currentMedia = await wpClient.getMedia(id);
+
+        if (dry_run) {
+          const changes: Record<string, { from: unknown; to: unknown }> = {};
+          if (title !== undefined) changes['title'] = { from: currentMedia.title.rendered, to: title };
+          if (alt_text !== undefined) changes['alt_text'] = { from: currentMedia.alt_text, to: alt_text };
+          if (caption !== undefined) changes['caption'] = { from: currentMedia.caption.rendered, to: caption };
+          if (description !== undefined) changes['description'] = { from: currentMedia.description.rendered, to: description };
+
+          const validation = {
+            dry_run: true,
+            action: 'update_media',
+            media_id: id,
+            current_title: currentMedia.title.rendered,
+            changes,
+            message: 'Dry run complete. Set dry_run=false to actually update the media.',
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+        }
+
+        const media = await wpClient.updateMedia({ id, title, alt_text, caption, description });
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, media }, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    'media_attach',
+    'Attach a media item to a post. By default, runs in dry_run mode.',
+    {
+      media_id: z.number().describe('Media ID'),
+      post_id: z.number().describe('Post ID to attach to'),
+      dry_run: z.boolean().optional().describe('If true (default), shows what would change without changing'),
+    },
+    async ({ media_id, post_id, dry_run = true }) => {
+      try {
+        const wpClient = createWPClient();
+
+        // Fetch current media for comparison
+        const currentMedia = await wpClient.getMedia(media_id);
+
+        if (dry_run) {
+          const validation = {
+            dry_run: true,
+            action: 'attach_media',
+            media_id,
+            current_post: currentMedia.post,
+            new_post: post_id,
+            message: 'Dry run complete. Set dry_run=false to actually attach the media.',
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+        }
+
+        const media = await wpClient.attachMedia(media_id, post_id);
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, media }, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    'media_set_featured',
+    'Set a media item as the featured image for a post. By default, runs in dry_run mode.',
+    {
+      post_id: z.number().describe('Post ID'),
+      post_type: z.string().optional().describe('Post type (default: "post")'),
+      media_id: z.number().describe('Media ID to set as featured image'),
+      dry_run: z.boolean().optional().describe('If true (default), shows what would change without changing'),
+    },
+    async ({ post_id, post_type, media_id, dry_run = true }) => {
+      const postTypeName = post_type || 'post';
+
+      try {
+        const wpClient = createWPClient();
+
+        // Fetch current post for comparison
+        const currentPost = await wpClient.getPost(postTypeName, post_id);
+
+        if (dry_run) {
+          const validation = {
+            dry_run: true,
+            action: 'set_featured_image',
+            post_id,
+            post_type: postTypeName,
+            current_featured_media: currentPost.featured_media,
+            new_featured_media: media_id,
+            message: 'Dry run complete. Set dry_run=false to actually set the featured image.',
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+        }
+
+        const post = await wpClient.setFeaturedImage(postTypeName, post_id, media_id);
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
 }
 
 /**

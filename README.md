@@ -2,9 +2,9 @@
 
 A remote MCP (Model Context Protocol) server running on Cloudflare Workers for AI-assisted WordPress content authoring.
 
-## Current Status: Milestone 1 (READ-ONLY)
+## Current Status: Milestone 2 (READ + WRITE)
 
-This MCP currently provides **read-only** access to WordPress content and schema. Write capabilities (create, update, delete) will be added in Milestone 2.
+This MCP provides **full read and write** access to WordPress content, taxonomies, and media. All write operations support `dry_run=true` (default) for safe preview before execution.
 
 ## Overview
 
@@ -12,11 +12,12 @@ This MCP server enables Claude and other AI assistants to:
 - Discover WordPress post types, Gutenberg blocks, and ACF schemas
 - Read and search WordPress content
 - View authoring templates
+- Create, update, and delete posts (with dry_run support)
+- Upload and manage media
+- Manage taxonomies (categories, tags, custom taxonomies)
 
-**Coming in Milestone 2:**
-- Create and update drafts (with dry_run support)
-- Upload and attach media
-- Manage taxonomies (categories, tags)
+**Coming in Milestone 3:**
+- Content planner tool for AI-assisted authoring from transcripts and notes
 
 ## Technical Implementation
 
@@ -85,6 +86,8 @@ npm run deploy
 
 ### Health & Status
 - `health` - Get server status, connection info, and WordPress site details
+- `environments` - List available WordPress environments
+- `switch_environment` - Switch to a different WordPress environment
 
 ### Schema Discovery
 - `schema_get_post_types` - List all WordPress post types with their capabilities
@@ -92,9 +95,29 @@ npm run deploy
 - `schema_get_acf_schema` - Get ACF field groups for a post type
 - `schema_get_templates` - Get authoring templates for content creation guidance
 
-### Content (Read-Only)
+### Content (Read)
 - `content_get_post` - Get a single post by ID or slug
-- `content_search_posts` - Search posts with filters (post_type, status, per_page, page, search, order_by)
+- `content_search_posts` - Search posts with filters
+
+### Content (Write) - All support `dry_run=true` (default)
+- `content_create_post` - Create a new post/page/custom post type
+- `content_update_post` - Update an existing post
+- `content_delete_post` - Delete a post (trash or permanent)
+- `content_set_status` - Change post status (draft, publish, pending, private, trash)
+
+### Taxonomies
+- `taxonomy_list` - List all taxonomies or by post type
+- `taxonomy_get_terms` - Get terms for a taxonomy
+- `taxonomy_create_term` - Create a new term (dry_run supported)
+- `taxonomy_set_terms` - Set terms on a post (dry_run supported)
+
+### Media
+- `media_get` - Get a media item by ID
+- `media_search` - Search the media library
+- `media_upload` - Upload a new media file (dry_run supported)
+- `media_update` - Update media metadata (dry_run supported)
+- `media_attach` - Attach media to a post (dry_run supported)
+- `media_set_featured` - Set featured image on a post (dry_run supported)
 
 ## Architecture
 
@@ -147,7 +170,7 @@ npm run deploy
 ## Roadmap
 
 - [x] **Milestone 1**: MCP connection with read-only tools
-- [ ] **Milestone 2**: Write capabilities (create, update, delete posts; media; taxonomies)
+- [x] **Milestone 2**: Write capabilities (create, update, delete posts; media; taxonomies) with dry_run support
 - [ ] **Milestone 3**: Content planner tool for AI-assisted authoring
 
 ## License
