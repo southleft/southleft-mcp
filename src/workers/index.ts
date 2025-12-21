@@ -15,6 +15,8 @@ import type { Env } from './types.js';
 import {
   PLANNER_BLOCK_ALLOWLIST_V1,
   PLANNER_BLOCK_DENYLIST,
+  BLOCK_PREFERENCES,
+  ACF_BLOCK_FIELD_MAPPINGS,
   PROJECT_TEMPLATE_V1,
   POST_TEMPLATE_V1,
   PAGE_TEMPLATE_V1,
@@ -1244,6 +1246,65 @@ function registerWordPressTools(
         const wpClient = createWPClient();
         const templates = await wpClient.getTemplates();
         return { content: [{ type: 'text', text: JSON.stringify(templates, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    'schema_analyze_patterns',
+    `Analyze content patterns from existing posts to understand block usage preferences.
+Returns:
+- block_usage: Which blocks are used most, with position bias (intro/body/closing)
+- patterns: Common block sequences and opening/closing patterns
+- recommendations: Preferred intro/closing blocks and ACF vs core preference
+
+Use this BEFORE content_plan to understand existing content patterns for a post type.`,
+    {
+      post_type: z.string().describe('The post type to analyze (e.g., "project", "page", "post")'),
+      limit: z.number().optional().default(20).describe('Number of recent posts to analyze (default: 20)'),
+    },
+    async ({ post_type, limit }) => {
+      try {
+        const wpClient = createWPClient();
+        const patterns = await wpClient.getContentPatterns(post_type, limit ?? 20);
+
+        // Format a summary for easier consumption
+        const summary = [
+          `## Content Pattern Analysis: ${post_type}`,
+          ``,
+          `**Posts Analyzed:** ${patterns.posts_analyzed} (${patterns.posts_with_blocks} with blocks)`,
+          `**Total Blocks:** ${patterns.total_blocks} (${patterns.unique_blocks} unique)`,
+          ``,
+          `### Most Used Blocks`,
+        ];
+
+        patterns.block_usage.slice(0, 10).forEach((block, i) => {
+          summary.push(
+            `${i + 1}. **${block.block_name}** - ${block.count} uses (${block.percentage}%) [${block.position_bias}]`
+          );
+        });
+
+        if (patterns.recommendations.intro_block) {
+          summary.push(``, `### Recommendations`);
+          summary.push(`- **Intro Block:** ${patterns.recommendations.intro_block}`);
+        }
+        if (patterns.recommendations.closing_block) {
+          summary.push(`- **Closing Block:** ${patterns.recommendations.closing_block}`);
+        }
+        if (patterns.recommendations.block_preference) {
+          summary.push(
+            `- **Block Preference:** ${patterns.recommendations.block_preference} (${patterns.recommendations.acf_usage_percentage}% ACF)`
+          );
+        }
+
+        summary.push(``, `### Raw Data`, '```json', JSON.stringify(patterns, null, 2), '```');
+
+        return { content: [{ type: 'text', text: summary.join('\n') }] };
       } catch (error) {
         return {
           content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
@@ -2749,10 +2810,7 @@ function generateProjectBlockTree(
     };
   };
 
-  // 1. Hero/Overview section
-  blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Overview</h2>'));
-
-  // Create overview paragraph from available facts
+  // 1. Hero/Overview section - try ACF hero block first
   const overviewParts: string[] = [];
   if (facts.client_name) overviewParts.push(`Client: ${facts.client_name}`);
   if (facts.timeframe) overviewParts.push(`Timeframe: ${facts.timeframe}`);
@@ -2760,7 +2818,23 @@ function generateProjectBlockTree(
   const overviewText = overviewParts.length > 0
     ? overviewParts.join('. ') + '.'
     : 'Project overview to be added.';
-  blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(overviewText)}</p>`));
+
+  // Check if acf/hero is available
+  const heroBlock = selectPreferredBlock('hero', allowlist, validation);
+  if (heroBlock.isAcf && heroBlock.blockName === 'acf/hero') {
+    // Use ACF hero block with proper field data
+    blocks.push(createAcfBlock('acf/hero', {
+      hero_content: {
+        heading: title,
+        subheading: overviewText,
+      },
+      hero_media: null, // Will be populated with featured image
+    }, validation));
+  } else {
+    // Fallback to core blocks
+    blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Overview</h2>'));
+    blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(overviewText)}</p>`));
+  }
 
   // 2. Problem/Challenge section
   blocks.push(createBlock('core/heading', { level: 2 }, '<h2>The Challenge</h2>'));
@@ -2798,31 +2872,55 @@ function generateProjectBlockTree(
     validation.confidence_notes.push('No outcomes provided - added placeholder block');
   }
 
-  // 5. Artifacts section (if assets exist)
+  // 5. Artifacts section (if assets exist) - try ACF image-grid or slideshow first
   if (assets.length > 0) {
-    blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Project Artifacts</h2>'));
-
     const imageAssets = assets.filter(a => a.type === 'image');
-    if (imageAssets.length === 1) {
-      // Single image
-      blocks.push(createBlock('core/image', {
-        url: imageAssets[0].source_value,
-        alt: imageAssets[0].caption || 'Project image',
-        caption: imageAssets[0].caption || '',
-      }, `<figure class="wp-block-image"><img src="${escapeHtml(imageAssets[0].source_value)}" alt="${escapeHtml(imageAssets[0].caption || 'Project image')}"/></figure>`));
-    } else if (imageAssets.length > 1) {
-      // Gallery
-      const galleryImages = imageAssets.map((a, i) => ({
-        url: a.source_value,
-        alt: a.caption || `Project image ${i + 1}`,
+    const mediaBlock = selectPreferredBlock('artifacts', allowlist, validation);
+
+    if (mediaBlock.isAcf && imageAssets.length > 0) {
+      // Use ACF image block (image-grid or slideshow)
+      const imageItems = imageAssets.map((a, i) => ({
+        image: a.source_value,
+        alt: a.alt_text || a.caption || `Project image ${i + 1}`,
+        caption: a.caption || '',
       }));
-      blocks.push(createBlock('core/gallery', {
-        images: galleryImages,
-        columns: Math.min(3, imageAssets.length),
-      }, `<figure class="wp-block-gallery has-nested-images columns-${Math.min(3, imageAssets.length)}"><!-- Gallery images --></figure>`));
+
+      if (mediaBlock.blockName === 'acf/image-grid') {
+        blocks.push(createAcfBlock('acf/image-grid', {
+          image_grid_heading: 'Project Artifacts',
+          image_grid_items: imageItems,
+        }, validation));
+      } else if (mediaBlock.blockName === 'acf/slideshow') {
+        blocks.push(createAcfBlock('acf/slideshow', {
+          slideshow_heading: 'Project Artifacts',
+          slideshow_items: imageItems,
+        }, validation));
+      }
+    } else {
+      // Fallback to core blocks
+      blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Project Artifacts</h2>'));
+
+      if (imageAssets.length === 1) {
+        // Single image
+        blocks.push(createBlock('core/image', {
+          url: imageAssets[0].source_value,
+          alt: imageAssets[0].caption || 'Project image',
+          caption: imageAssets[0].caption || '',
+        }, `<figure class="wp-block-image"><img src="${escapeHtml(imageAssets[0].source_value)}" alt="${escapeHtml(imageAssets[0].caption || 'Project image')}"/></figure>`));
+      } else if (imageAssets.length > 1) {
+        // Gallery
+        const galleryImages = imageAssets.map((a, i) => ({
+          url: a.source_value,
+          alt: a.caption || `Project image ${i + 1}`,
+        }));
+        blocks.push(createBlock('core/gallery', {
+          images: galleryImages,
+          columns: Math.min(3, imageAssets.length),
+        }, `<figure class="wp-block-gallery has-nested-images columns-${Math.min(3, imageAssets.length)}"><!-- Gallery images --></figure>`));
+      }
     }
 
-    // Handle video assets
+    // Handle video assets (core blocks for now)
     const videoAssets = assets.filter(a => a.type === 'video');
     for (const video of videoAssets) {
       blocks.push(createBlock('core/video', {
@@ -2832,9 +2930,22 @@ function generateProjectBlockTree(
     }
   }
 
-  // 6. Capabilities section
-  blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Capabilities</h2>'));
-  blocks.push(createBlock('core/paragraph', {}, '<p>Learn more about our capabilities and how we can help with your project.</p>'));
+  // 6. Capabilities/CTA section - try ACF CTA block first
+  const ctaBlock = selectPreferredBlock('cta', allowlist, validation);
+  if (ctaBlock.isAcf && ctaBlock.blockName === 'acf/cta') {
+    blocks.push(createAcfBlock('acf/cta', {
+      cta_heading: 'Capabilities',
+      cta_content: {
+        text: 'Learn more about our capabilities and how we can help with your project.',
+      },
+      cta_media: null,
+      left_justified: false,
+    }, validation));
+  } else {
+    // Fallback to core blocks
+    blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Capabilities</h2>'));
+    blocks.push(createBlock('core/paragraph', {}, '<p>Learn more about our capabilities and how we can help with your project.</p>'));
+  }
 
   return blocks;
 }
@@ -2962,10 +3073,24 @@ function generatePageBlockTree(
 
   const headings = PAGE_INTENT_HEADINGS[intent];
 
-  // 1. Hero section (title + intro)
-  blocks.push(createBlock('core/heading', { level: 1 }, `<h1>${escapeHtml(title)}</h1>`));
+  // 1. Hero section (title + intro) - try ACF hero block first
   const heroText = facts.problem || 'Welcome to our page. Learn more about what we offer.';
-  blocks.push(createBlock('core/paragraph', { className: 'has-large-font-size' }, `<p class="has-large-font-size">${escapeHtml(heroText)}</p>`));
+  const pageHeroBlock = selectPreferredBlock('hero', allowlist, validation);
+
+  if (pageHeroBlock.isAcf && pageHeroBlock.blockName === 'acf/hero') {
+    // Use ACF hero block
+    blocks.push(createAcfBlock('acf/hero', {
+      hero_content: {
+        heading: title,
+        subheading: heroText,
+      },
+      hero_media: null,
+    }, validation));
+  } else {
+    // Fallback to core blocks
+    blocks.push(createBlock('core/heading', { level: 1 }, `<h1>${escapeHtml(title)}</h1>`));
+    blocks.push(createBlock('core/paragraph', { className: 'has-large-font-size' }, `<p class="has-large-font-size">${escapeHtml(heroText)}</p>`));
+  }
 
   // 2. Value proposition section
   blocks.push(createBlock('core/heading', { level: 2 }, `<h2>${escapeHtml(headings.value)}</h2>`));
@@ -3018,9 +3143,23 @@ function generatePageBlockTree(
     blocks.push(createBlock('core/quote', {}, `<blockquote class="wp-block-quote"><p>${escapeHtml(facts.metrics[0])}</p></blockquote>`));
   }
 
-  // 6. CTA section
-  blocks.push(createBlock('core/heading', { level: 2 }, `<h2>${escapeHtml(headings.cta)}</h2>`));
-  blocks.push(createBlock('core/paragraph', {}, '<p>Ready to get started? Contact us today to learn more.</p>'));
+  // 6. CTA section - try ACF CTA block first
+  const pageCtaBlock = selectPreferredBlock('cta', allowlist, validation);
+
+  if (pageCtaBlock.isAcf && pageCtaBlock.blockName === 'acf/cta') {
+    blocks.push(createAcfBlock('acf/cta', {
+      cta_heading: headings.cta,
+      cta_content: {
+        text: 'Ready to get started? Contact us today to learn more.',
+      },
+      cta_media: null,
+      left_justified: false,
+    }, validation));
+  } else {
+    // Fallback to core blocks
+    blocks.push(createBlock('core/heading', { level: 2 }, `<h2>${escapeHtml(headings.cta)}</h2>`));
+    blocks.push(createBlock('core/paragraph', {}, '<p>Ready to get started? Contact us today to learn more.</p>'));
+  }
 
   return blocks;
 }
@@ -3411,11 +3550,18 @@ function serializeBlockTree(blocks: SerializedBlock[]): string {
   for (const block of blocks) {
     const attrsJson = Object.keys(block.attrs).length > 0 ? ` ${JSON.stringify(block.attrs)}` : '';
 
-    // Opening comment
-    parts.push(`<!-- wp:${block.blockName.replace('core/', '')}${attrsJson} -->`);
+    // For block names, strip 'core/' prefix but keep other prefixes (like 'acf/')
+    const blockComment = block.blockName.startsWith('core/')
+      ? block.blockName.replace('core/', '')
+      : block.blockName;
 
-    // Inner content
-    parts.push(block.innerHTML);
+    // Opening comment
+    parts.push(`<!-- wp:${blockComment}${attrsJson} -->`);
+
+    // Inner content (ACF blocks may have empty innerHTML, that's OK)
+    if (block.innerHTML) {
+      parts.push(block.innerHTML);
+    }
 
     // Recurse for inner blocks
     if (block.innerBlocks.length > 0) {
@@ -3423,7 +3569,7 @@ function serializeBlockTree(blocks: SerializedBlock[]): string {
     }
 
     // Closing comment
-    parts.push(`<!-- /wp:${block.blockName.replace('core/', '')} -->`);
+    parts.push(`<!-- /wp:${blockComment} -->`);
     parts.push('');
   }
 
@@ -3440,6 +3586,113 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+/**
+ * Select the best available block for a content type.
+ * Prioritizes custom ACF blocks over core blocks.
+ * Returns the block name and whether it's an ACF block.
+ */
+function selectPreferredBlock(
+  contentType: string,
+  allowlist: string[],
+  validation: PlanValidation
+): { blockName: string; isAcf: boolean } {
+  const preferences = BLOCK_PREFERENCES[contentType];
+
+  if (preferences) {
+    for (const preferred of preferences) {
+      if (allowlist.includes(preferred)) {
+        const isAcf = preferred.startsWith('acf/');
+        if (isAcf) {
+          validation.confidence_notes.push(
+            `Using custom block ${preferred} for ${contentType} section`
+          );
+        }
+        return { blockName: preferred, isAcf };
+      }
+    }
+  }
+
+  // Fallback to core/paragraph
+  return { blockName: 'core/paragraph', isAcf: false };
+}
+
+/**
+ * Create an ACF block with proper data attributes.
+ * ACF blocks store field data in attrs.data instead of innerHTML.
+ */
+function createAcfBlock(
+  blockName: string,
+  fieldData: Record<string, unknown>,
+  validation: PlanValidation
+): SerializedBlock {
+  const mapping = ACF_BLOCK_FIELD_MAPPINGS[blockName];
+
+  if (!mapping) {
+    validation.warnings.push({
+      code: 'ACF_MAPPING_MISSING',
+      message: `No field mapping for ACF block ${blockName}, using basic structure`,
+      field: 'block_tree',
+    });
+  }
+
+  // ACF blocks use a specific data structure
+  return {
+    blockName,
+    attrs: {
+      name: blockName,
+      data: fieldData,
+      mode: 'preview',
+    },
+    innerBlocks: [],
+    innerHTML: '', // ACF blocks render server-side
+    innerContent: [''],
+  };
+}
+
+/**
+ * Create a smart block that uses custom ACF blocks when available.
+ * Falls back to core blocks with innerHTML when ACF isn't available.
+ */
+function createSmartBlock(
+  contentType: string,
+  coreBlockName: string,
+  attrs: Record<string, unknown>,
+  innerHTML: string,
+  allowlist: string[],
+  validation: PlanValidation,
+  acfFieldData?: Record<string, unknown>
+): SerializedBlock {
+  const { blockName, isAcf } = selectPreferredBlock(contentType, allowlist, validation);
+
+  if (isAcf && acfFieldData) {
+    return createAcfBlock(blockName, acfFieldData, validation);
+  }
+
+  // Fall back to core block
+  if (!allowlist.includes(coreBlockName)) {
+    validation.warnings.push({
+      code: 'BLOCK_NOT_ALLOWLISTED',
+      message: `Block ${coreBlockName} is not in the allowlist, using core/paragraph instead`,
+      field: 'block_tree',
+    });
+    return {
+      blockName: 'core/paragraph',
+      attrs: {},
+      innerBlocks: [],
+      innerHTML: `<p>${escapeHtml(innerHTML.replace(/<[^>]*>/g, ''))}</p>`,
+      innerContent: [`<p>${escapeHtml(innerHTML.replace(/<[^>]*>/g, ''))}</p>`],
+    };
+  }
+
+  return {
+    blockName: coreBlockName,
+    attrs,
+    innerBlocks: [],
+    innerHTML,
+    innerContent: [innerHTML],
+  };
 }
 
 /**

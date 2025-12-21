@@ -41,6 +41,13 @@ export class WordPressClient {
   }
 
   /**
+   * Get the WordPress site URL
+   */
+  getSiteUrl(): string {
+    return this.baseUrl;
+  }
+
+  /**
    * Make an authenticated GET request
    */
   private async get<T>(endpoint: string): Promise<T> {
@@ -213,6 +220,41 @@ export class WordPressClient {
    */
   async getTemplates(): Promise<{ templates: unknown[]; message?: string }> {
     return this.get('/southleft/v1/schema/templates');
+  }
+
+  /**
+   * Analyze content patterns for a post type
+   */
+  async getContentPatterns(
+    postType: string,
+    limit: number = 20
+  ): Promise<{
+    post_type: string;
+    posts_analyzed: number;
+    posts_with_blocks: number;
+    total_blocks: number;
+    unique_blocks: number;
+    block_usage: Array<{
+      block_name: string;
+      count: number;
+      percentage: number;
+      position_bias: string;
+      positions: { first: number; middle: number; last: number };
+    }>;
+    patterns: {
+      common_pairs: Record<string, number>;
+      opening_sequences: Record<string, number>;
+      closing_sequences: Record<string, number>;
+    };
+    recommendations: {
+      intro_block?: string;
+      closing_block?: string;
+      most_used_blocks?: string[];
+      block_preference?: string;
+      acf_usage_percentage?: number;
+    };
+  }> {
+    return this.get(`/southleft/v1/schema/patterns/${encodeURIComponent(postType)}?limit=${limit}`);
   }
 
   /**

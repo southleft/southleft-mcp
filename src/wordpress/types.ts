@@ -543,6 +543,106 @@ export const PLANNER_BLOCK_DENYLIST = [
 ] as const;
 
 // ============================================
+// BLOCK PREFERENCE MAPPING (for custom block selection)
+// ============================================
+
+/**
+ * Maps content types/sections to preferred blocks in priority order.
+ * The planner will use the first available block from the list.
+ * Custom ACF blocks are prioritized over core blocks.
+ */
+export const BLOCK_PREFERENCES: Record<string, string[]> = {
+  // Section types (used in template generation)
+  hero: ['acf/hero', 'core/cover', 'core/group'],
+  cta: ['acf/cta', 'core/buttons', 'core/paragraph'],
+  testimonial: ['acf/testimonials', 'core/quote'],
+  proof: ['acf/testimonials', 'acf/partners', 'core/quote'],
+  services: ['acf/services', 'core/list', 'core/columns'],
+  projects: ['acf/projects', 'core/gallery', 'core/columns'],
+  artifacts: ['acf/image-grid', 'acf/slideshow', 'core/gallery', 'core/image'],
+
+  // Content types (generic)
+  paragraph: ['acf/text', 'acf/split-media-content', 'core/paragraph'],
+  text: ['acf/text', 'core/paragraph'],
+  list: ['acf/accordion', 'core/list'],
+  media: ['acf/image-grid', 'acf/slideshow', 'core/image', 'core/gallery'],
+  gallery: ['acf/image-grid', 'acf/slideshow', 'core/gallery'],
+  table: ['acf/table', 'core/table'],
+  accordion: ['acf/accordion', 'core/details'],
+  pricing: ['acf/pricing', 'core/table'],
+  faq: ['acf/accordion', 'core/details'],
+};
+
+/**
+ * ACF block field mappings.
+ * Maps ACF block names to their expected field structure.
+ * This helps the planner generate correct ACF data attributes.
+ */
+export interface ACFBlockFieldMapping {
+  blockName: string;
+  fields: {
+    name: string;
+    type: 'text' | 'wysiwyg' | 'image' | 'repeater' | 'group' | 'true_false' | 'select';
+    required?: boolean;
+  }[];
+}
+
+export const ACF_BLOCK_FIELD_MAPPINGS: Record<string, ACFBlockFieldMapping> = {
+  'acf/hero': {
+    blockName: 'acf/hero',
+    fields: [
+      { name: 'hero_content', type: 'group' },
+      { name: 'hero_media', type: 'group' },
+    ],
+  },
+  'acf/cta': {
+    blockName: 'acf/cta',
+    fields: [
+      { name: 'cta_heading', type: 'text' },
+      { name: 'cta_content', type: 'group' },
+      { name: 'cta_media', type: 'group' },
+      { name: 'left_justified', type: 'true_false' },
+    ],
+  },
+  'acf/text': {
+    blockName: 'acf/text',
+    fields: [
+      { name: 'text_content', type: 'wysiwyg' },
+    ],
+  },
+  'acf/split-media-content': {
+    blockName: 'acf/split-media-content',
+    fields: [
+      { name: 'split_media_content_heading', type: 'text' },
+      { name: 'split_media_content_groups', type: 'repeater' },
+      { name: 'split_media_content_layout', type: 'select' },
+      { name: 'split_media_content_sticky', type: 'true_false' },
+    ],
+  },
+  'acf/testimonials': {
+    blockName: 'acf/testimonials',
+    fields: [
+      { name: 'testimonials_heading', type: 'text' },
+      { name: 'testimonials_items', type: 'repeater' },
+    ],
+  },
+  'acf/accordion': {
+    blockName: 'acf/accordion',
+    fields: [
+      { name: 'accordion_heading', type: 'text' },
+      { name: 'accordion_items', type: 'repeater' },
+    ],
+  },
+  'acf/image-grid': {
+    blockName: 'acf/image-grid',
+    fields: [
+      { name: 'image_grid_heading', type: 'text' },
+      { name: 'image_grid_items', type: 'repeater' },
+    ],
+  },
+};
+
+// ============================================
 // PROJECT TEMPLATE v1
 // ============================================
 
