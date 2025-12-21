@@ -38,6 +38,7 @@ import {
   type PlannerIntent,
   type PostIntent,
   type PageIntent,
+  type ACFBlockField,
 } from '../wordpress/types.js';
 import { loadWorkersConfig } from './config.js';
 import { KVSessionStore } from './kv-session-store.js';
@@ -1533,6 +1534,7 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
           status: currentPost.status,
         };
 
+        // Update post (without ACF - we'll handle that separately via custom endpoint)
         const post = await wpClient.updatePost(postTypeName, {
           id,
           title: updateData.title,
@@ -1545,10 +1547,21 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
           categories: updateData.categories,
           tags: updateData.tags,
           meta: updateData.meta as Record<string, unknown>,
-          acf: updateData.acf as Record<string, unknown>,
           template: updateData.template,
           date: updateData.date,
         });
+
+        // Handle ACF fields separately using the custom endpoint
+        // This bypasses the show_in_rest limitation of ACF field groups
+        let acfResult = null;
+        if (updateData.acf && Object.keys(updateData.acf).length > 0) {
+          try {
+            acfResult = await wpClient.updateACFFields(id, updateData.acf as Record<string, unknown>);
+          } catch (acfError) {
+            // Log ACF error but don't fail the entire update
+            console.error('ACF update failed:', acfError);
+          }
+        }
 
         // Audit log: post update (M9.2)
         await logAudit('post_update', 'post', {
@@ -1558,7 +1571,7 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
           afterState: { title: updateData.title, status: updateData.status, ...updateData },
         });
 
-        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post, acf_update: acfResult }, null, 2) }] };
       } catch (error) {
         // Audit log: failed update (M9.2)
         await logAudit('post_update', 'post', {
@@ -3768,6 +3781,11 @@ function selectPreferredBlock(
 /**
  * Create an ACF block with proper data attributes.
  * ACF blocks store field data in attrs.data instead of innerHTML.
+ *
+ * IMPORTANT: This function now injects field key references automatically.
+ * ACF blocks require underscore-prefixed field key references for rendering:
+ * - field_name: value
+ * - _field_name: field_key
  */
 function createAcfBlock(
   blockName: string,
@@ -3782,20 +3800,104 @@ function createAcfBlock(
       message: `No field mapping for ACF block ${blockName}, using basic structure`,
       field: 'block_tree',
     });
+    // Return with raw field data (no key injection) when no mapping exists
+    return {
+      blockName,
+      attrs: {
+        name: blockName,
+        data: fieldData,
+        mode: 'edit',
+      },
+      innerBlocks: [],
+      innerHTML: '',
+      innerContent: [''],
+    };
   }
+
+  // Inject field key references into the data
+  const enrichedData = injectFieldKeyReferences(fieldData, mapping.fields, validation);
 
   // ACF blocks use a specific data structure
   return {
     blockName,
     attrs: {
       name: blockName,
-      data: fieldData,
-      mode: 'preview',
+      data: enrichedData,
+      mode: 'edit', // Use 'edit' mode for proper rendering
     },
     innerBlocks: [],
     innerHTML: '', // ACF blocks render server-side
     innerContent: [''],
   };
+}
+
+/**
+ * Inject ACF field key references into block data.
+ * For each field value, adds the corresponding underscore-prefixed field key.
+ *
+ * For regular fields:
+ *   field_name: value -> field_name: value, _field_name: field_key
+ *
+ * For repeater fields:
+ *   repeater_items: [{...}] -> repeater_items_0_subfield: value, _repeater_items_0_subfield: field_key, repeater_items: count
+ */
+function injectFieldKeyReferences(
+  fieldData: Record<string, unknown>,
+  fields: ACFBlockField[],
+  validation: PlanValidation
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+
+  for (const field of fields) {
+    const value = fieldData[field.name];
+
+    if (value === undefined) {
+      // Field not provided in input data, skip it
+      continue;
+    }
+
+    if (field.type === 'repeater' && Array.isArray(value)) {
+      // Handle repeater field with indexed naming
+      const repeaterCount = value.length;
+
+      for (let i = 0; i < value.length; i++) {
+        const row = value[i] as Record<string, unknown>;
+
+        if (field.subfields) {
+          for (const subfield of field.subfields) {
+            const subValue = row[subfield.name];
+            if (subValue !== undefined) {
+              const indexedName = `${field.name}_${i}_${subfield.name}`;
+              result[indexedName] = subValue;
+              result[`_${indexedName}`] = subfield.key;
+            }
+          }
+        } else {
+          // No subfields defined, copy row data with indexed naming
+          for (const [key, val] of Object.entries(row)) {
+            const indexedName = `${field.name}_${i}_${key}`;
+            result[indexedName] = val;
+          }
+          validation.warnings.push({
+            code: 'ACF_SUBFIELDS_MISSING',
+            message: `Repeater field ${field.name} has no subfields defined, field keys not injected`,
+            field: field.name,
+          });
+        }
+      }
+
+      // Add repeater count and key
+      result[field.name] = repeaterCount;
+      result[`_${field.name}`] = field.key;
+
+    } else {
+      // Regular field - add value and key reference
+      result[field.name] = value;
+      result[`_${field.name}`] = field.key;
+    }
+  }
+
+  return result;
 }
 
 /**

@@ -577,67 +577,108 @@ export const BLOCK_PREFERENCES: Record<string, string[]> = {
  * ACF block field mappings.
  * Maps ACF block names to their expected field structure.
  * This helps the planner generate correct ACF data attributes.
+ *
+ * IMPORTANT: Each field must include its ACF field key for proper block rendering.
+ * ACF blocks require underscore-prefixed field key references:
+ * - field_name: value
+ * - _field_name: field_key
  */
+export interface ACFBlockField {
+  name: string;
+  key: string; // ACF field key (e.g., "field_6389e43456004")
+  type: 'text' | 'wysiwyg' | 'image' | 'repeater' | 'group' | 'true_false' | 'select' | 'link' | 'button_group';
+  required?: boolean;
+  subfields?: ACFBlockField[]; // For repeater and group fields
+}
+
 export interface ACFBlockFieldMapping {
   blockName: string;
-  fields: {
-    name: string;
-    type: 'text' | 'wysiwyg' | 'image' | 'repeater' | 'group' | 'true_false' | 'select';
-    required?: boolean;
-  }[];
+  fields: ACFBlockField[];
 }
 
 export const ACF_BLOCK_FIELD_MAPPINGS: Record<string, ACFBlockFieldMapping> = {
   'acf/hero': {
     blockName: 'acf/hero',
     fields: [
-      { name: 'hero_content', type: 'group' },
-      { name: 'hero_media', type: 'group' },
+      { name: 'kicker', key: 'field_64ce8bacd92f0', type: 'text' },
+      { name: 'heading', key: 'field_64ce8bacd9337', type: 'text' },
+      { name: 'dek', key: 'field_64ce8bacd9384', type: 'wysiwyg' },
+      { name: 'button', key: 'field_64ce8bacd9416', type: 'link' },
+      { name: 'media_type', key: 'field_63b45d8aaeb7c', type: 'button_group' },
+      { name: 'image', key: 'field_63b45db7aeb7d', type: 'image' },
     ],
   },
   'acf/cta': {
     blockName: 'acf/cta',
     fields: [
-      { name: 'cta_heading', type: 'text' },
-      { name: 'cta_content', type: 'group' },
-      { name: 'cta_media', type: 'group' },
-      { name: 'left_justified', type: 'true_false' },
+      { name: 'cta_heading', key: 'field_64f13f1d167dd', type: 'text' },
+      { name: 'kicker', key: 'field_64ce8bacd92f0', type: 'text' },
+      { name: 'heading', key: 'field_64ce8bacd9337', type: 'text' },
+      { name: 'dek', key: 'field_64ce8bacd9384', type: 'wysiwyg' },
+      { name: 'button', key: 'field_64ce8bacd9416', type: 'link' },
+      { name: 'cta_content', key: 'field_64ce8dcc2638f', type: 'group' },
+      { name: 'media_type', key: 'field_63b45d8aaeb7c', type: 'button_group' },
+      { name: 'image', key: 'field_63b45db7aeb7d', type: 'image' },
+      { name: 'cta_media', key: 'field_64ce8dcc263dd', type: 'group' },
+      { name: 'left_justified', key: 'field_64d5128d150ce', type: 'true_false' },
     ],
   },
   'acf/text': {
     blockName: 'acf/text',
     fields: [
-      { name: 'text_content', type: 'wysiwyg' },
+      { name: 'text_content', key: 'field_text_content', type: 'wysiwyg' },
     ],
   },
   'acf/split-media-content': {
     blockName: 'acf/split-media-content',
     fields: [
-      { name: 'split_media_content_heading', type: 'text' },
-      { name: 'split_media_content_groups', type: 'repeater' },
-      { name: 'split_media_content_layout', type: 'select' },
-      { name: 'split_media_content_sticky', type: 'true_false' },
+      { name: 'split_media_content_heading', key: 'field_6389e43456004', type: 'text' },
+      {
+        name: 'split_media_content_groups',
+        key: 'field_64ea060041c26',
+        type: 'repeater',
+        subfields: [
+          { name: 'split_media_content_kicker', key: 'field_638a003eaf0fa', type: 'text' },
+          { name: 'split_media_content_content_editor', key: 'field_630d0ee957a91', type: 'wysiwyg' },
+          { name: 'media_type', key: 'field_62fe84d62971e_field_63b45d8aaeb7c', type: 'button_group' },
+          { name: 'image', key: 'field_62fe84d62971e_field_63b45db7aeb7d', type: 'image' },
+          { name: 'media_options', key: 'field_64f4b35426742', type: 'select' },
+          { name: 'split_media_content_button', key: 'field_6389e3047a1af', type: 'link' },
+        ],
+      },
+      { name: 'split_media_content_layout', key: 'field_62fba1ffaa893', type: 'select' },
+      { name: 'split_media_content_sticky', key: 'field_64e4d4a3508d1', type: 'true_false' },
     ],
   },
   'acf/testimonials': {
     blockName: 'acf/testimonials',
     fields: [
-      { name: 'testimonials_heading', type: 'text' },
-      { name: 'testimonials_items', type: 'repeater' },
+      { name: 'testimonials_heading', key: 'field_testimonials_heading', type: 'text' },
+      { name: 'testimonials_items', key: 'field_testimonials_items', type: 'repeater' },
     ],
   },
   'acf/accordion': {
     blockName: 'acf/accordion',
     fields: [
-      { name: 'accordion_heading', type: 'text' },
-      { name: 'accordion_items', type: 'repeater' },
+      { name: 'accordion_heading', key: 'field_62f121c2bc110', type: 'text' },
+      { name: 'accordion_dek', key: 'field_64e4f2f76678f', type: 'text' },
+      {
+        name: 'accordion_items',
+        key: 'field_62f121c976f34',
+        type: 'repeater',
+        subfields: [
+          { name: 'heading', key: 'field_62f121e376f35', type: 'text' },
+          { name: 'body', key: 'field_62f121e876f36', type: 'wysiwyg' },
+        ],
+      },
+      { name: 'is_two_columns', key: 'field_64e035c699e95', type: 'true_false' },
     ],
   },
   'acf/image-grid': {
     blockName: 'acf/image-grid',
     fields: [
-      { name: 'image_grid_heading', type: 'text' },
-      { name: 'image_grid_items', type: 'repeater' },
+      { name: 'image_grid_heading', key: 'field_image_grid_heading', type: 'text' },
+      { name: 'image_grid_items', key: 'field_image_grid_items', type: 'repeater' },
     ],
   },
 };

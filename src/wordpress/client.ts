@@ -387,6 +387,26 @@ export class WordPressClient {
     return this.put<WPPost>(`/wp/v2/${restBase}/${id}`, { status });
   }
 
+  /**
+   * Update ACF fields for a post using the custom endpoint
+   * This bypasses the show_in_rest limitation of ACF field groups
+   */
+  async updateACFFields(postId: number, fields: Record<string, unknown>): Promise<{
+    success: boolean;
+    post_id: number;
+    updated: Record<string, unknown>;
+    errors?: Record<string, string>;
+    acf_data: Record<string, unknown>;
+  }> {
+    return this.post<{
+      success: boolean;
+      post_id: number;
+      updated: Record<string, unknown>;
+      errors?: Record<string, string>;
+      acf_data: Record<string, unknown>;
+    }>(`/southleft/v1/acf/update/${postId}`, fields);
+  }
+
   // ============================================
   // TAXONOMY METHODS
   // ============================================
