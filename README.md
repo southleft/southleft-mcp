@@ -2,28 +2,27 @@
 
 A remote MCP (Model Context Protocol) server running on Cloudflare Workers for AI-assisted WordPress content authoring.
 
-## Current Status: Milestone 3 (CONTENT PLANNER)
+## Current Status: Milestone 9 Complete (83%)
 
-This MCP provides **full read and write** access to WordPress content, taxonomies, and media, plus **AI-assisted content planning** from raw transcripts, notes, and outlines. All write operations support `dry_run=true` (default) for safe preview before execution.
+This MCP provides **full read and write** access to WordPress content, taxonomies, and media, plus **AI-assisted content planning** with comprehensive safety features. All write operations support `dry_run=true` (default) for safe preview before execution.
+
+### What's New
+
+- **Multi-Post-Type Templates**: Support for projects, posts (articles), and pages (landing pages)
+- **SEO & Yoast Integration**: Auto-generated meta titles, descriptions, and OG images
+- **Safety Features**: Rate limiting, audit logging, and guardrails for dangerous operations
+- **Reversibility**: Trash instead of permanent delete by default
 
 ## Overview
 
 This MCP server enables Claude and other AI assistants to:
-- Discover WordPress post types, Gutenberg blocks, and ACF schemas
-- Read and search WordPress content
-- View authoring templates
-- Create, update, and delete posts (with dry_run support)
-- Upload and manage media
-- Manage taxonomies (categories, tags, custom taxonomies)
-- **Plan content from raw input** - analyze transcripts, notes, or bullet points and generate structured content plans with Gutenberg blocks
-
-## Technical Implementation
-
-- **MCP SDK**: Uses `@modelcontextprotocol/sdk` with `WebStandardStreamableHTTPServerTransport`
-- **Protocol**: MCP Streamable HTTP Transport (stateless per-request)
-- **Runtime**: Cloudflare Workers with KV session storage
-- **Framework**: Hono for HTTP routing
-- **Auth**: OAuth 2.0 with PKCE for Claude Desktop; Basic Auth passthrough to WordPress
+- **Discover** WordPress post types, Gutenberg blocks, and ACF schemas
+- **Read and search** WordPress content
+- **Plan content** from raw transcripts, notes, or bullet points
+- **Create, update, and delete** posts with dry_run safety
+- **Upload and manage** media with proper metadata
+- **Manage taxonomies** with smart term matching
+- **Set SEO metadata** via Yoast integration
 
 ## Quick Start
 
@@ -64,6 +63,8 @@ npm run dev
 # Create KV namespaces (first time only)
 wrangler kv:namespace create SESSIONS
 wrangler kv:namespace create SESSIONS --preview
+wrangler kv:namespace create AUDIT_LOGS
+wrangler kv:namespace create AUDIT_LOGS --preview
 
 # Update wrangler.toml with the namespace IDs
 
@@ -74,217 +75,396 @@ wrangler secret put SESSION_SECRET
 npm run deploy
 ```
 
-## Connecting from Claude Desktop
+### Connecting from Claude Desktop
 
 1. In Claude Desktop settings, add a new MCP connector
 2. Set the URL to `https://your-worker.workers.dev/mcp`
 3. The OAuth flow will authenticate you with your WordPress credentials
 
-## MCP Tools (Current)
+---
+
+## Common Workflows
+
+### 1. Create a Project Case Study
+
+```
+You: "Create a case study for our TechRetail project. Client: TechRetail Inc.
+     We redesigned their e-commerce platform over 6 months.
+     Problem: 8-second load times.
+     Solution: React/Next.js headless rebuild.
+     Results: 75% faster, 300% conversion increase."
+
+Claude uses: plan_compose_content → content_create_from_plan (dry_run=true) →
+             content_create_from_plan (dry_run=false) → [optional] content_set_status
+```
+
+### 2. Write a Blog Article
+
+```
+You: "Write a blog post about React performance optimization tips.
+      Include sections on memoization, lazy loading, and bundle splitting."
+
+Claude uses: plan_compose_content (post_type: "post", intent: "how_to") →
+             content_create_from_plan
+```
+
+### 3. Create a Landing Page
+
+```
+You: "Create a landing page for our consulting services with a hero section,
+      benefits list, testimonials, and a CTA."
+
+Claude uses: plan_compose_content (post_type: "page", intent: "landing") →
+             content_create_from_plan
+```
+
+### 4. Upload and Attach Images
+
+```
+You: [Attaches 3 images] "Use these for the project case study"
+
+Claude uses: media_upload (for each) → plan_compose_content (with asset references)
+```
+
+### 5. Manage Taxonomies
+
+```
+You: "Tag this post with React, Next.js, and add it to the Web Development category"
+
+Claude uses: taxonomy_get_terms → taxonomy_set_terms
+```
+
+---
+
+## MCP Tools Reference
 
 ### Health & Status
-- `health` - Get server status, connection info, and WordPress site details
-- `environments` - List available WordPress environments
-- `switch_environment` - Switch to a different WordPress environment
+| Tool | Description |
+|------|-------------|
+| `health` | Get server status, connection info, and WordPress site details |
+| `environments` | List available WordPress environments |
+| `switch_environment` | Switch to a different WordPress environment |
 
 ### Schema Discovery
-- `schema_get_post_types` - List all WordPress post types with their capabilities
-- `schema_get_blocks` - List available Gutenberg blocks
-- `schema_get_acf_schema` - Get ACF field groups for a post type
-- `schema_get_templates` - Get authoring templates for content creation guidance
+| Tool | Description |
+|------|-------------|
+| `schema_get_post_types` | List all WordPress post types with their capabilities |
+| `schema_get_blocks` | List available Gutenberg blocks |
+| `schema_get_acf_schema` | Get ACF field groups for a post type |
+| `schema_get_templates` | Get authoring templates for content creation guidance |
 
 ### Content (Read)
-- `content_get_post` - Get a single post by ID or slug
-- `content_search_posts` - Search posts with filters
+| Tool | Description |
+|------|-------------|
+| `content_get_post` | Get a single post by ID or slug |
+| `content_search_posts` | Search posts with filters |
 
 ### Content (Write) - All support `dry_run=true` (default)
-- `content_create_post` - Create a new post/page/custom post type
-- `content_update_post` - Update an existing post
-- `content_delete_post` - Delete a post (trash or permanent)
-- `content_set_status` - Change post status (draft, publish, pending, private, trash)
+| Tool | Description |
+|------|-------------|
+| `content_create_post` | Create a new post/page/custom post type |
+| `content_update_post` | Update an existing post |
+| `content_delete_post` | Delete a post (trash by default, force=true for permanent) |
+| `content_set_status` | Change post status (draft, publish, pending, private, trash) |
 
 ### Taxonomies
-- `taxonomy_list` - List all taxonomies or by post type
-- `taxonomy_get_terms` - Get terms for a taxonomy
-- `taxonomy_create_term` - Create a new term (dry_run supported)
-- `taxonomy_set_terms` - Set terms on a post (dry_run supported)
+| Tool | Description |
+|------|-------------|
+| `taxonomy_list` | List all taxonomies or by post type |
+| `taxonomy_get_terms` | Get terms for a taxonomy |
+| `taxonomy_create_term` | Create a new term (dry_run supported) |
+| `taxonomy_set_terms` | Set terms on a post (dry_run supported) |
 
 ### Media
-- `media_get` - Get a media item by ID
-- `media_search` - Search the media library
-- `media_upload` - Upload a new media file (dry_run supported)
-- `media_update` - Update media metadata (dry_run supported)
-- `media_attach` - Attach media to a post (dry_run supported)
-- `media_set_featured` - Set featured image on a post (dry_run supported)
+| Tool | Description |
+|------|-------------|
+| `media_get` | Get a media item by ID |
+| `media_search` | Search the media library |
+| `media_upload` | Upload a new media file (dry_run supported) |
+| `media_update` | Update media metadata (dry_run supported) |
+| `media_attach` | Attach media to a post (dry_run supported) |
+| `media_set_featured` | Set featured image on a post (dry_run supported) |
 
-### Content Planner (Milestone 3)
-- `plan_compose_content` - Analyze raw input and produce a structured content plan:
-  - Gutenberg block tree (serialized format)
-  - ACF payload validated against schema
-  - Taxonomy suggestions with term matching
-  - Media placement plan with alt text suggestions
-  - Validation with errors, warnings, and confidence notes
-- `content_create_from_plan` - Apply a plan to create a draft post (Milestone 3.5):
-  - `dry_run=true` (default): Returns preview of what would be created
-  - `dry_run=false`: Creates DRAFT post, returns edit URL
-  - Never auto-publishes - use `content_set_status` to publish
+### Content Planner
+| Tool | Description |
+|------|-------------|
+| `plan_compose_content` | Analyze raw input and produce a structured content plan with blocks, ACF, taxonomy suggestions, and SEO metadata |
+| `content_create_from_plan` | Apply a plan to create a draft post |
 
-## Planner Usage
+---
 
-### Example Input
+## Content Planning
+
+### Supported Post Types
+
+| Post Type | Template | Intents |
+|-----------|----------|---------|
+| `project` | Project Template v1 | `case_study`, `announcement`, `thought_leadership` |
+| `post` | Article Template v1 | `how_to`, `opinion`, `news`, `tutorial` |
+| `page` | Landing Page Template v1 | `landing`, `about`, `contact`, `services` |
+
+### Example: Project Case Study
 
 ```json
 {
   "post_type": "project",
   "title": "E-commerce Platform Redesign for TechRetail Inc.",
   "intent": "case_study",
-  "raw_text": "We worked with TechRetail Inc. over a 6-month period to redesign their e-commerce platform. The main problem was 8-second load times and 1.2% mobile conversion. We rebuilt the frontend using React and Next.js with a headless architecture. Results: 75% faster load times, 300% conversion improvement, 45% revenue growth.",
+  "raw_text": "We worked with TechRetail Inc. over 6 months...",
   "facts": {
     "client_name": "TechRetail Inc.",
     "timeframe": "6 months",
-    "role": "Lead development agency",
     "problem": "Legacy platform with 8-second load times",
     "approach": "Headless commerce rebuild using React/Next.js",
-    "outcomes": [
-      "Page load time reduced 75%",
-      "Mobile conversion increased 300%",
-      "Revenue increased 45%"
-    ],
-    "metrics": ["75% faster", "300% conversion increase", "45% revenue growth"]
+    "outcomes": ["75% faster load times", "300% conversion increase"]
   },
   "taxonomies": {
     "capability": ["Web Development", "E-commerce"],
-    "industry": ["Retail", "Technology"],
-    "post_tag": ["React", "Next.js"]
+    "industry": ["Retail"]
   },
   "assets": [
     {
       "source": "url",
       "source_value": "https://example.com/screenshot.png",
       "type": "image",
-      "caption": "Redesigned homepage"
+      "caption": "Redesigned homepage",
+      "featured": true
     }
   ]
 }
 ```
 
-### Example Output (truncated)
+### Example: Blog Article
 
 ```json
 {
-  "template_id": "project_template_v1",
-  "post_type": "project",
-  "title": "E-commerce Platform Redesign for TechRetail Inc.",
-  "slug": "e-commerce-platform-redesign-for-techretail-inc",
-  "block_tree": [
-    { "blockName": "core/heading", "attrs": { "level": 2 }, "innerHTML": "<h2>Overview</h2>" },
-    { "blockName": "core/paragraph", "attrs": {}, "innerHTML": "<p>We worked with...</p>" },
-    { "blockName": "core/heading", "attrs": { "level": 2 }, "innerHTML": "<h2>The Challenge</h2>" },
-    "... 8 more blocks ..."
-  ],
-  "acf_payload": {
-    "client_name": "TechRetail Inc.",
-    "project_timeframe": "6 months",
-    "challenge_summary": "Legacy platform with 8-second load times",
-    "approach_summary": "Headless commerce rebuild using React/Next.js",
-    "key_outcomes": ["Page load time reduced 75%", "..."]
-  },
-  "taxonomy_suggestions": {
-    "capability": [
-      { "term_name": "Web Development", "term_slug": "web-development", "is_new": false, "confidence": "high" }
-    ]
-  },
-  "media_plan": [
-    { "asset_index": 0, "usage": "inline", "suggested_alt": "Redesigned homepage" }
-  ],
-  "validation": {
-    "is_valid": true,
-    "errors": [],
-    "warnings": [],
-    "missing_required": []
+  "post_type": "post",
+  "title": "10 React Performance Tips for 2024",
+  "intent": "how_to",
+  "raw_text": "React performance optimization starts with...",
+  "taxonomies": {
+    "category": ["Web Development"],
+    "post_tag": ["React", "Performance", "JavaScript"]
   }
 }
 ```
 
-### Block Allowlist (v1)
+### Example: Landing Page
 
-Only these blocks are used in generated plans:
-- **Content**: `core/heading`, `core/paragraph`, `core/list`, `core/list-item`, `core/quote`
-- **Media**: `core/image`, `core/gallery`, `core/video`
-- **Layout**: `core/group`, `core/columns`, `core/column`, `core/separator`
-- **ACF**: Any block prefixed with `acf/`
-
-Excluded: Yoast blocks, `core/template-part`, `core/navigation`, and other complex layout blocks.
-
-### Project Template v1 Structure
-
-Generated project case studies follow this section order:
-1. **Overview** (H2) - Hero/intro paragraph
-2. **The Challenge** (H2) - Problem description from `facts.problem`
-3. **Our Approach** (H2) - Solution approach from `facts.approach`
-4. **Results & Outcomes** (H2) - Bulleted list from `facts.outcomes`
-5. **Project Artifacts** (H2, optional) - Media gallery if assets provided
-6. **Capabilities** (H2, optional) - CTA section
-
-### Running Tests
-
-```bash
-npx tsx tests/planner.test.ts
+```json
+{
+  "post_type": "page",
+  "title": "Transform Your Digital Presence",
+  "intent": "landing",
+  "raw_text": "Our consulting services help businesses...",
+  "facts": {
+    "value_proposition": "Expert digital transformation consulting",
+    "benefits": ["Faster time to market", "Reduced costs", "Better UX"],
+    "social_proof": ["50+ successful projects", "100% client satisfaction"],
+    "cta_text": "Schedule a Consultation"
+  }
+}
 ```
+
+### Block Allowlist
+
+**Project/Post templates:**
+- `core/heading`, `core/paragraph`, `core/list`, `core/list-item`, `core/quote`
+- `core/image`, `core/gallery`, `core/video`
+- `core/group`, `core/columns`, `core/column`, `core/separator`
+
+**Page templates (additional):**
+- `core/buttons`, `core/button`
+- `core/cover`
+
+---
+
+## SEO & Yoast Integration
+
+Content plans automatically include SEO metadata:
+
+```json
+{
+  "seo_metadata": {
+    "meta_title": "E-commerce Platform Redesign | TechRetail Case Study",
+    "meta_description": "How we helped TechRetail achieve 75% faster load times...",
+    "og_image_id": 123
+  }
+}
+```
+
+- **Meta title**: Auto-generated, max 60 characters
+- **Meta description**: Auto-generated from content, max 160 characters
+- **OG Image**: Featured image or first image in content
+
+If Yoast SEO is not installed, metadata fields are gracefully skipped.
+
+---
+
+## Safety Features
+
+### Rate Limiting
+
+Requests are limited to prevent abuse:
+- **60 requests per minute** (configurable via `RATE_LIMIT_PER_MINUTE`)
+- **500 requests per hour** (configurable via `RATE_LIMIT_PER_HOUR`)
+
+When exceeded, a `429 Too Many Requests` response is returned with `Retry-After` header.
+
+### Audit Logging
+
+All write operations are logged with:
+- Session and user identification
+- Action type (create, update, delete, publish, etc.)
+- Resource type and ID
+- Before/after state for updates
+- Timestamp and success status
+
+Logs are retained for 90 days in Cloudflare KV.
+
+### Guardrails
+
+| Protection | Behavior |
+|------------|----------|
+| Bulk delete | Blocked - delete items one at a time |
+| Permanent delete | Requires `force: true` flag |
+| Publish with errors | Blocked - fix validation errors first |
+| Auto-publish | Never - use `content_set_status` explicitly |
+
+### Reversibility
+
+- **Delete defaults to trash** - posts go to trash, not permanent deletion
+- **Before-state preserved** - audit logs capture state before updates
+- **Recovery steps documented** - trash items can be restored in WordPress
+
+---
+
+## Troubleshooting
+
+### Common Issues
+
+#### "Rate limit exceeded"
+You've made too many requests. Wait for the time indicated in the `Retry-After` header.
+
+#### "Guardrail violation: bulk_delete"
+Bulk delete is blocked for safety. Delete items one at a time.
+
+#### "Cannot publish content with validation errors"
+Fix the validation errors shown in the response before publishing.
+
+#### "Term not found: X"
+The taxonomy term doesn't exist. Either create it with `taxonomy_create_term` or check for typos.
+
+#### "Yoast fields not set"
+Yoast SEO plugin may not be installed on the WordPress site. SEO fields are skipped gracefully.
+
+#### "Permanent delete requires force flag"
+Add `force: true` to your delete request to permanently delete instead of trashing.
+
+### Validation Warnings
+
+Warnings don't prevent creation but indicate potential issues:
+- **Missing alt text** - Add alt text for accessibility
+- **SEO title too long** - Keep under 60 characters
+- **SEO description too long** - Keep under 160 characters
+- **Near-duplicate term** - Similar term exists, may want to use that instead
+
+---
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                     Claude Desktop / AI Client                   │
-│                    (MCP Streamable HTTP Client)                  │
-└─────────────────────────────────────────────────────────────────┘
-                                │
-                                ▼ OAuth 2.0 + MCP over HTTPS
-┌─────────────────────────────────────────────────────────────────┐
-│              Cloudflare Worker (southleft-mcp)                   │
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │ MCP SDK Transport                                            ││
-│  │ - WebStandardStreamableHTTPServerTransport                   ││
-│  │ - McpServer with tool registration                           ││
-│  └─────────────────────────────────────────────────────────────┘│
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │ Hono Router                                                  ││
-│  │ - /mcp (MCP transport endpoint)                              ││
-│  │ - /connect (WordPress credential entry)                      ││
-│  │ - /.well-known/* (OAuth & MCP discovery)                     ││
-│  │ - /authorize, /token, /register (OAuth endpoints)            ││
-│  └─────────────────────────────────────────────────────────────┘│
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │ Session Store (Cloudflare KV)                                ││
-│  │ - OAuth sessions and tokens                                  ││
-│  │ - WordPress credentials (encrypted)                          ││
-│  └─────────────────────────────────────────────────────────────┘│
-└─────────────────────────────────────────────────────────────────┘
-                                │
-                                ▼ WordPress REST API (Basic Auth)
-┌─────────────────────────────────────────────────────────────────┐
-│                        WordPress Site                            │
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │ WP REST API (/wp-json/wp/v2/*)                               ││
-│  │ - Posts, Pages, Media, Taxonomies                            ││
-│  └─────────────────────────────────────────────────────────────┘│
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │ ACF REST API (/wp-json/acf/v3/*)                             ││
-│  │ - Field groups and schemas                                   ││
-│  └─────────────────────────────────────────────────────────────┘│
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │ Schema Plugin (/wp-json/southleft/v1/schema/*)               ││
-│  │ - Block definitions, templates                               ││
-│  └─────────────────────────────────────────────────────────────┘│
-└─────────────────────────────────────────────────────────────────┘
++-------------------------------------------------------------------+
+|                     Claude Desktop / AI Client                     |
+|                    (MCP Streamable HTTP Client)                    |
++-------------------------------------------------------------------+
+                                |
+                                v OAuth 2.0 + MCP over HTTPS
++-------------------------------------------------------------------+
+|              Cloudflare Worker (southleft-mcp)                     |
+|  +---------------------------------------------------------------+ |
+|  | MCP SDK Transport                                              | |
+|  | - WebStandardStreamableHTTPServerTransport                     | |
+|  | - McpServer with tool registration                             | |
+|  +---------------------------------------------------------------+ |
+|  +---------------------------------------------------------------+ |
+|  | Safety Layer (M9)                                              | |
+|  | - Rate limiting (60/min, 500/hour)                             | |
+|  | - Audit logging (90-day retention)                             | |
+|  | - Guardrails (bulk delete, force delete, publish)              | |
+|  +---------------------------------------------------------------+ |
+|  +---------------------------------------------------------------+ |
+|  | Hono Router                                                    | |
+|  | - /mcp (MCP transport endpoint)                                | |
+|  | - /connect (WordPress credential entry)                        | |
+|  | - /.well-known/* (OAuth & MCP discovery)                       | |
+|  | - /authorize, /token, /register (OAuth endpoints)              | |
+|  +---------------------------------------------------------------+ |
+|  +---------------------------------------------------------------+ |
+|  | Session Store (Cloudflare KV)                                  | |
+|  | - OAuth sessions and tokens                                    | |
+|  | - WordPress credentials (encrypted)                            | |
+|  | - Rate limit state                                             | |
+|  | - Audit logs                                                   | |
+|  +---------------------------------------------------------------+ |
++-------------------------------------------------------------------+
+                                |
+                                v WordPress REST API (Basic Auth)
++-------------------------------------------------------------------+
+|                        WordPress Site                              |
+|  +---------------------------------------------------------------+ |
+|  | WP REST API (/wp-json/wp/v2/*)                                 | |
+|  | - Posts, Pages, Media, Taxonomies                              | |
+|  +---------------------------------------------------------------+ |
+|  +---------------------------------------------------------------+ |
+|  | ACF REST API (/wp-json/acf/v3/*)                               | |
+|  | - Field groups and schemas                                     | |
+|  +---------------------------------------------------------------+ |
+|  +---------------------------------------------------------------+ |
+|  | Yoast REST API                                                 | |
+|  | - SEO metadata fields                                          | |
+|  +---------------------------------------------------------------+ |
+|  +---------------------------------------------------------------+ |
+|  | Schema Plugin (/wp-json/southleft/v1/schema/*)                 | |
+|  | - Block definitions, templates                                 | |
+|  +---------------------------------------------------------------+ |
++-------------------------------------------------------------------+
 ```
+
+---
+
+## Running Tests
+
+```bash
+# Planner tests
+npx tsx tests/planner.test.ts
+
+# Multi-template smoke test (M8)
+npx tsx tests/smoke-test-templates-m8.ts
+
+# Safety smoke test (M9)
+npx tsx tests/smoke-test-safety-m9.ts
+```
+
+---
 
 ## Roadmap
 
 - [x] **Milestone 1**: MCP connection with read-only tools
-- [x] **Milestone 2**: Write capabilities (create, update, delete posts; media; taxonomies) with dry_run support
-- [x] **Milestone 3**: Content planner tool for AI-assisted authoring from transcripts and notes
+- [x] **Milestone 2**: Write capabilities with dry_run support
+- [x] **Milestone 3**: Content planner (plan_compose_content)
+- [x] **Milestone 3.5**: Gated apply step (content_create_from_plan)
+- [x] **Milestone 4**: Real-World Smoke Test Workflows
+- [x] **Milestone 5**: Asset Upload UX
+- [x] **Milestone 6**: Taxonomy & Term Matching Hardening
+- [x] **Milestone 7**: SEO & Yoast Metadata Support
+- [x] **Milestone 8**: Multi-Post-Type Templates
+- [x] **Milestone 9**: Safety, Auditing, and Guardrails
+- [ ] **Milestone 10**: Developer Ergonomics & Documentation (In Progress)
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for detailed task breakdown.
+
+---
 
 ## License
 

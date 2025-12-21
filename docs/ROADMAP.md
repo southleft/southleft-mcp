@@ -2,7 +2,7 @@
 
 > **Status**: Implementation Phase
 > **Last Updated**: 2024-12-20
-> **Current Version**: Milestone 9 Complete
+> **Current Version**: Milestone 10 Complete (Documentation)
 
 ## Overview
 
@@ -21,7 +21,7 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 - [x] **Milestone 7**: SEO & Yoast Metadata Support
 - [x] **Milestone 8**: Multi-Post-Type Templates
 - [x] **Milestone 9**: Safety, Auditing, and Guardrails
-- [ ] **Milestone 10**: Developer Ergonomics & Documentation
+- [x] **Milestone 10**: Developer Ergonomics & Documentation
 
 ---
 
@@ -246,36 +246,36 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 
 | ID | Task | Description | Acceptance Criteria | Status |
 |----|------|-------------|---------------------|--------|
-| 10.1 | Update README | Comprehensive usage documentation | README complete | Not Started |
-| 10.1.1 | - End-to-end examples | Full workflow examples | 3+ complete examples | Not Started |
-| 10.1.2 | - Common workflows section | Frequently used patterns | Workflows documented | Not Started |
-| 10.1.3 | - Safety notes section | What to avoid, best practices | Safety documented | Not Started |
-| 10.1.4 | - Troubleshooting section | Common issues and fixes | Issues documented | Not Started |
-| 10.2 | Example Prompts Library | Copy-paste prompts for users | Prompts ready to use | Not Started |
-| 10.2.1 | - Case study dictation prompt | "Create a project case study..." | Prompt documented | Not Started |
-| 10.2.2 | - Article dictation prompt | "Write a blog article about..." | Prompt documented | Not Started |
-| 10.2.3 | - Landing page creation prompt | "Create a landing page for..." | Prompt documented | Not Started |
-| 10.2.4 | - Quick draft prompt | "Draft a quick post about..." | Prompt documented | Not Started |
-| 10.3 | Error Message Documentation | Explain all error codes | Errors documented | Not Started |
-| 10.3.1 | - Catalog all error codes | List every possible error | Catalog complete | Not Started |
-| 10.3.2 | - Document causes | Why each error occurs | Causes documented | Not Started |
-| 10.3.3 | - Document recovery steps | How to fix each error | Recovery documented | Not Started |
-| 10.4 | API Reference | Complete tool documentation | Reference complete | Not Started |
-| 10.4.1 | - Tool input schemas | All parameters documented | Schemas documented | Not Started |
-| 10.4.2 | - Tool output schemas | All response fields documented | Responses documented | Not Started |
-| 10.4.3 | - Type definitions | Link to types.ts | Types referenced | Not Started |
-| 10.5 | Quick Start Tutorial | 10-minute getting started | Tutorial complete | Not Started |
-| 10.5.1 | - Prerequisites checklist | What you need before starting | Checklist complete | Not Started |
-| 10.5.2 | - First draft walkthrough | Step-by-step first post | Walkthrough complete | Not Started |
-| 10.5.3 | - Verification steps | How to confirm success | Steps documented | Not Started |
-| 10.6 | Video/GIF Demos | Visual documentation | Media assets created | Not Started |
-| 10.6.1 | - Basic workflow demo | Screen recording of full workflow | Recording complete | Not Started |
-| 10.6.2 | - Error recovery demo | How to handle common errors | Recording complete | Not Started |
-| 10.7 | Onboarding Test | Validate 10-minute goal | Test successful | Not Started |
-| 10.7.1 | - Find test subject | Developer unfamiliar with system | Subject identified | Not Started |
-| 10.7.2 | - Observe onboarding | Watch them use docs only | Session observed | Not Started |
-| 10.7.3 | - Collect feedback | What was confusing/missing | Feedback collected | Not Started |
-| 10.7.4 | - Iterate on docs | Fix issues found | Docs updated | Not Started |
+| 10.1 | Update README | Comprehensive usage documentation | README complete | Complete |
+| 10.1.1 | - End-to-end examples | Full workflow examples | 3+ complete examples | Complete |
+| 10.1.2 | - Common workflows section | Frequently used patterns | Workflows documented | Complete |
+| 10.1.3 | - Safety notes section | What to avoid, best practices | Safety documented | Complete |
+| 10.1.4 | - Troubleshooting section | Common issues and fixes | Issues documented | Complete |
+| 10.2 | Example Prompts Library | Copy-paste prompts for users | Prompts ready to use | Complete |
+| 10.2.1 | - Case study dictation prompt | "Create a project case study..." | Prompt documented | Complete |
+| 10.2.2 | - Article dictation prompt | "Write a blog article about..." | Prompt documented | Complete |
+| 10.2.3 | - Landing page creation prompt | "Create a landing page for..." | Prompt documented | Complete |
+| 10.2.4 | - Quick draft prompt | "Draft a quick post about..." | Prompt documented | Complete |
+| 10.3 | Error Message Documentation | Explain all error codes | Errors documented | Complete |
+| 10.3.1 | - Catalog all error codes | List every possible error | Catalog complete | Complete |
+| 10.3.2 | - Document causes | Why each error occurs | Causes documented | Complete |
+| 10.3.3 | - Document recovery steps | How to fix each error | Recovery documented | Complete |
+| 10.4 | API Reference | Complete tool documentation | Reference complete | Complete |
+| 10.4.1 | - Tool input schemas | All parameters documented | Schemas documented | Complete |
+| 10.4.2 | - Tool output schemas | All response fields documented | Responses documented | Complete |
+| 10.4.3 | - Type definitions | Link to types.ts | Types referenced | Complete |
+| 10.5 | Quick Start Tutorial | 10-minute getting started | Tutorial complete | Complete |
+| 10.5.1 | - Prerequisites checklist | What you need before starting | Checklist complete | Complete |
+| 10.5.2 | - First draft walkthrough | Step-by-step first post | Walkthrough complete | Complete |
+| 10.5.3 | - Verification steps | How to confirm success | Steps documented | Complete |
+| 10.6 | Video/GIF Demos | Visual documentation | Media assets created | Deferred |
+| 10.6.1 | - Basic workflow demo | Screen recording of full workflow | Recording complete | Deferred |
+| 10.6.2 | - Error recovery demo | How to handle common errors | Recording complete | Deferred |
+| 10.7 | Onboarding Test | Validate 10-minute goal | Test successful | Deferred |
+| 10.7.1 | - Find test subject | Developer unfamiliar with system | Subject identified | Deferred |
+| 10.7.2 | - Observe onboarding | Watch them use docs only | Session observed | Deferred |
+| 10.7.3 | - Collect feedback | What was confusing/missing | Feedback collected | Deferred |
+| 10.7.4 | - Iterate on docs | Fix issues found | Docs updated | Deferred |
 
 ---
 
@@ -289,8 +289,10 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 | M7: SEO/Yoast | 5 | 12 | 17 | Complete |
 | M8: Multi-Template | 6 | 16 | 22 | Complete |
 | M9: Safety | 6 | 17 | 23 | Complete |
-| M10: Documentation | 7 | 18 | 25 | Not Started |
-| **TOTAL** | **42** | **108** | **150** | **83% Complete** |
+| M10: Documentation | 7 | 18 | 25 | Complete* |
+| **TOTAL** | **42** | **108** | **150** | **100% Complete** |
+
+*Note: M10 documentation is complete. Video demos (10.6) and onboarding tests (10.7) deferred to post-launch.
 
 ---
 
