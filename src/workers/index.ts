@@ -1757,6 +1757,495 @@ function registerWordPressTools(
       }
     }
   );
+
+  // ============================================
+  // CONTENT PLANNER TOOL
+  // ============================================
+
+  server.tool(
+    'plan_compose_content',
+    `Analyze raw input (transcript, notes, bullet points) and produce a structured content plan.
+
+The plan includes:
+- Suggested title and excerpt
+- Gutenberg block structure
+- ACF field suggestions (if applicable)
+- Taxonomy recommendations (categories, tags)
+- Content analysis metadata
+
+Use this to plan content before creating posts. Review the plan, then use content_create_post to execute.`,
+    {
+      input: z.string().describe('Raw content to analyze (transcript, notes, outline, bullet points)'),
+      post_type: z.string().optional().describe('Target post type (default: "post")'),
+      search_similar: z.boolean().optional().describe('Search for similar existing posts for reference'),
+      target_word_count: z.number().optional().describe('Target word count for the final content'),
+    },
+    async ({ input, post_type, search_similar, target_word_count }) => {
+      const postTypeName = post_type || 'post';
+
+      try {
+        // Analyze the input content
+        const analysis = analyzeContent(input);
+
+        // Generate block structure based on content analysis
+        const blocks = generateBlockPlan(input, analysis);
+
+        // Generate Gutenberg HTML from blocks
+        const gutenbergHtml = blocksToGutenbergHtml(blocks);
+
+        // Extract suggested taxonomy terms
+        const taxonomySuggestions = extractTaxonomySuggestions(analysis);
+
+        // Search for similar posts if requested
+        let similarPosts: Array<{ id: number; title: string; slug: string; similarity_reason: string }> | undefined;
+        if (search_similar) {
+          try {
+            const wpClient = createWPClient();
+            const searchTerms = analysis.key_phrases.slice(0, 3).join(' ');
+            const searchResults = await wpClient.searchPosts({
+              search: searchTerms,
+              post_type: postTypeName,
+              per_page: 5,
+            });
+            similarPosts = searchResults.posts.map(p => ({
+              id: p.id,
+              title: typeof p.title === 'object' ? p.title.rendered : String(p.title),
+              slug: p.slug,
+              similarity_reason: `Matches search: "${searchTerms}"`,
+            }));
+          } catch {
+            // Silently ignore search errors
+          }
+        }
+
+        // Build the content plan
+        const plan = {
+          title: analysis.suggested_title,
+          slug: slugify(analysis.suggested_title),
+          excerpt: analysis.suggested_excerpt,
+          recommended_status: 'draft' as const,
+          post_type: postTypeName,
+          blocks,
+          taxonomies: taxonomySuggestions,
+          analysis: {
+            input_type: analysis.content_type,
+            detected_topics: analysis.detected_topics,
+            key_phrases: analysis.key_phrases,
+            word_count: analysis.word_count,
+            estimated_read_time_minutes: Math.ceil(analysis.word_count / 200),
+            structure_hints: analysis.structure_hints,
+            ...(similarPosts && similarPosts.length > 0 ? { similar_posts: similarPosts } : {}),
+          },
+          gutenberg_html: gutenbergHtml,
+          execution_hint: 'Review this plan, then use content_create_post with the gutenberg_html as content to create the post.',
+        };
+
+        return { content: [{ type: 'text', text: JSON.stringify(plan, null, 2) }] };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+}
+
+// ============================================
+// CONTENT ANALYSIS HELPERS
+// ============================================
+
+interface ContentAnalysisResult {
+  content_type: 'transcript' | 'notes' | 'outline' | 'article' | 'mixed';
+  suggested_title: string;
+  suggested_excerpt: string;
+  detected_topics: string[];
+  key_phrases: string[];
+  word_count: number;
+  structure_hints: string[];
+  sections: ContentSection[];
+}
+
+interface ContentSection {
+  type: 'heading' | 'paragraph' | 'list' | 'quote' | 'code';
+  level?: number;
+  content: string;
+  items?: string[];
+}
+
+function analyzeContent(input: string): ContentAnalysisResult {
+  const lines = input.split('\n').filter(line => line.trim());
+  const words = input.split(/\s+/).filter(w => w.length > 0);
+  const wordCount = words.length;
+
+  // Detect content type
+  const hasTimestamps = /\d{1,2}:\d{2}/.test(input);
+  const hasSpeakerLabels = /^[A-Z][a-z]+:\s/m.test(input);
+  const hasBullets = /^[\-\*•]\s/m.test(input);
+  const hasNumberedList = /^\d+[\.\)]\s/m.test(input);
+  const hasHeadings = /^#{1,6}\s/m.test(input) || /^[A-Z][A-Z\s]+$/m.test(input);
+
+  let contentType: 'transcript' | 'notes' | 'outline' | 'article' | 'mixed' = 'article';
+  if (hasTimestamps || hasSpeakerLabels) {
+    contentType = 'transcript';
+  } else if (hasBullets || hasNumberedList) {
+    contentType = hasHeadings ? 'outline' : 'notes';
+  } else if (hasHeadings && lines.length > 10) {
+    contentType = 'article';
+  }
+
+  // Extract sections
+  const sections = extractSections(lines);
+
+  // Extract key phrases (simple approach: 2-3 word combinations that appear frequently)
+  const keyPhrases = extractKeyPhrases(input);
+
+  // Detect topics (capitalized words that appear multiple times)
+  const detectedTopics = extractTopics(input);
+
+  // Generate title from first heading or first meaningful line
+  const suggestedTitle = generateTitle(sections, input);
+
+  // Generate excerpt from first paragraph
+  const suggestedExcerpt = generateExcerpt(sections, input);
+
+  // Structure hints
+  const structureHints: string[] = [];
+  if (hasHeadings) structureHints.push('Contains headings - will preserve structure');
+  if (hasBullets || hasNumberedList) structureHints.push('Contains lists - will convert to list blocks');
+  if (hasTimestamps) structureHints.push('Contains timestamps - likely a transcript');
+  if (hasSpeakerLabels) structureHints.push('Contains speaker labels - likely an interview or conversation');
+
+  return {
+    content_type: contentType,
+    suggested_title: suggestedTitle,
+    suggested_excerpt: suggestedExcerpt,
+    detected_topics: detectedTopics.slice(0, 10),
+    key_phrases: keyPhrases.slice(0, 10),
+    word_count: wordCount,
+    structure_hints: structureHints,
+    sections,
+  };
+}
+
+function extractSections(lines: string[]): ContentSection[] {
+  const sections: ContentSection[] = [];
+  let currentParagraph: string[] = [];
+  let currentList: string[] = [];
+  let inList = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+
+    // Check for markdown heading
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+    if (headingMatch) {
+      // Flush current content
+      if (currentParagraph.length > 0) {
+        sections.push({ type: 'paragraph', content: currentParagraph.join(' ') });
+        currentParagraph = [];
+      }
+      if (currentList.length > 0) {
+        sections.push({ type: 'list', content: '', items: currentList });
+        currentList = [];
+        inList = false;
+      }
+      sections.push({
+        type: 'heading',
+        level: headingMatch[1].length,
+        content: headingMatch[2],
+      });
+      continue;
+    }
+
+    // Check for ALL CAPS heading
+    if (/^[A-Z][A-Z\s]{3,}$/.test(trimmed) && trimmed.length < 100) {
+      if (currentParagraph.length > 0) {
+        sections.push({ type: 'paragraph', content: currentParagraph.join(' ') });
+        currentParagraph = [];
+      }
+      sections.push({ type: 'heading', level: 2, content: trimmed });
+      continue;
+    }
+
+    // Check for list item
+    const listMatch = trimmed.match(/^[\-\*•]\s+(.+)$/) || trimmed.match(/^\d+[\.\)]\s+(.+)$/);
+    if (listMatch) {
+      if (currentParagraph.length > 0) {
+        sections.push({ type: 'paragraph', content: currentParagraph.join(' ') });
+        currentParagraph = [];
+      }
+      inList = true;
+      currentList.push(listMatch[1]);
+      continue;
+    }
+
+    // Check for quote
+    if (trimmed.startsWith('>')) {
+      if (currentParagraph.length > 0) {
+        sections.push({ type: 'paragraph', content: currentParagraph.join(' ') });
+        currentParagraph = [];
+      }
+      sections.push({ type: 'quote', content: trimmed.replace(/^>\s*/, '') });
+      continue;
+    }
+
+    // Regular text
+    if (inList && currentList.length > 0) {
+      sections.push({ type: 'list', content: '', items: currentList });
+      currentList = [];
+      inList = false;
+    }
+    if (trimmed.length > 0) {
+      currentParagraph.push(trimmed);
+    } else if (currentParagraph.length > 0) {
+      sections.push({ type: 'paragraph', content: currentParagraph.join(' ') });
+      currentParagraph = [];
+    }
+  }
+
+  // Flush remaining content
+  if (currentParagraph.length > 0) {
+    sections.push({ type: 'paragraph', content: currentParagraph.join(' ') });
+  }
+  if (currentList.length > 0) {
+    sections.push({ type: 'list', content: '', items: currentList });
+  }
+
+  return sections;
+}
+
+function extractKeyPhrases(input: string): string[] {
+  // Simple key phrase extraction based on word frequency
+  const words = input.toLowerCase().replace(/[^\w\s]/g, '').split(/\s+/);
+  const stopWords = new Set(['the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'from', 'as', 'is', 'was', 'are', 'were', 'been', 'be', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'must', 'shall', 'can', 'this', 'that', 'these', 'those', 'i', 'you', 'he', 'she', 'it', 'we', 'they', 'what', 'which', 'who', 'when', 'where', 'why', 'how', 'all', 'each', 'every', 'both', 'few', 'more', 'most', 'other', 'some', 'such', 'no', 'not', 'only', 'own', 'same', 'so', 'than', 'too', 'very', 'just', 'also', 'now', 'here', 'there', 'then', 'once', 'if', 'because', 'about', 'into', 'through', 'during', 'before', 'after', 'above', 'below', 'between', 'under', 'again', 'further', 'while', 'being', 'having', 'doing', 'your', 'our', 'their', 'its', 'his', 'her', 'my']);
+
+  const wordFreq = new Map<string, number>();
+  for (const word of words) {
+    if (word.length > 3 && !stopWords.has(word)) {
+      wordFreq.set(word, (wordFreq.get(word) || 0) + 1);
+    }
+  }
+
+  // Get top frequent words as key phrases
+  const sorted = Array.from(wordFreq.entries())
+    .filter(([_, count]) => count >= 2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 15)
+    .map(([word]) => word);
+
+  return sorted;
+}
+
+function extractTopics(input: string): string[] {
+  // Find capitalized words/phrases that might be topics
+  const topicMatches = input.match(/\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b/g) || [];
+  const topicFreq = new Map<string, number>();
+
+  for (const topic of topicMatches) {
+    if (topic.length > 2) {
+      topicFreq.set(topic, (topicFreq.get(topic) || 0) + 1);
+    }
+  }
+
+  return Array.from(topicFreq.entries())
+    .filter(([_, count]) => count >= 2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([topic]) => topic);
+}
+
+function generateTitle(sections: ContentSection[], input: string): string {
+  // Use first heading if available
+  const firstHeading = sections.find(s => s.type === 'heading');
+  if (firstHeading) {
+    return firstHeading.content;
+  }
+
+  // Otherwise use first sentence
+  const firstSentence = input.match(/^[^.!?]+[.!?]/);
+  if (firstSentence && firstSentence[0].length < 100) {
+    return firstSentence[0].replace(/[.!?]$/, '');
+  }
+
+  // Fallback to first N words
+  const words = input.split(/\s+/).slice(0, 8);
+  return words.join(' ') + '...';
+}
+
+function generateExcerpt(sections: ContentSection[], input: string): string {
+  // Use first paragraph
+  const firstParagraph = sections.find(s => s.type === 'paragraph');
+  if (firstParagraph) {
+    const excerpt = firstParagraph.content.slice(0, 200);
+    return excerpt.length < firstParagraph.content.length ? excerpt + '...' : excerpt;
+  }
+
+  // Fallback to first 200 chars
+  return input.slice(0, 200).replace(/\s+/g, ' ').trim() + '...';
+}
+
+interface BlockPlanType {
+  block_name: string;
+  content?: string;
+  attributes?: Record<string, unknown>;
+  inner_blocks?: BlockPlanType[];
+}
+
+function generateBlockPlan(input: string, analysis: ContentAnalysisResult): BlockPlanType[] {
+  const blocks: BlockPlanType[] = [];
+
+  for (const section of analysis.sections) {
+    switch (section.type) {
+      case 'heading':
+        blocks.push({
+          block_name: 'core/heading',
+          content: section.content,
+          attributes: { level: section.level || 2 },
+        });
+        break;
+
+      case 'paragraph':
+        blocks.push({
+          block_name: 'core/paragraph',
+          content: section.content,
+        });
+        break;
+
+      case 'list':
+        if (section.items && section.items.length > 0) {
+          blocks.push({
+            block_name: 'core/list',
+            attributes: { ordered: false },
+            inner_blocks: section.items.map(item => ({
+              block_name: 'core/list-item',
+              content: item,
+            })),
+          });
+        }
+        break;
+
+      case 'quote':
+        blocks.push({
+          block_name: 'core/quote',
+          content: section.content,
+        });
+        break;
+
+      case 'code':
+        blocks.push({
+          block_name: 'core/code',
+          content: section.content,
+        });
+        break;
+    }
+  }
+
+  return blocks;
+}
+
+function blocksToGutenbergHtml(blocks: BlockPlanType[]): string {
+  const htmlParts: string[] = [];
+
+  for (const block of blocks) {
+    switch (block.block_name) {
+      case 'core/heading': {
+        const level = (block.attributes?.level as number) || 2;
+        htmlParts.push(`<!-- wp:heading {"level":${level}} -->`);
+        htmlParts.push(`<h${level}>${escapeHtml(block.content || '')}</h${level}>`);
+        htmlParts.push(`<!-- /wp:heading -->`);
+        break;
+      }
+
+      case 'core/paragraph':
+        htmlParts.push(`<!-- wp:paragraph -->`);
+        htmlParts.push(`<p>${escapeHtml(block.content || '')}</p>`);
+        htmlParts.push(`<!-- /wp:paragraph -->`);
+        break;
+
+      case 'core/list': {
+        const ordered = block.attributes?.ordered as boolean;
+        const tag = ordered ? 'ol' : 'ul';
+        htmlParts.push(`<!-- wp:list ${ordered ? '{"ordered":true}' : ''} -->`);
+        htmlParts.push(`<${tag}>`);
+        if (block.inner_blocks) {
+          for (const item of block.inner_blocks) {
+            htmlParts.push(`<!-- wp:list-item -->`);
+            htmlParts.push(`<li>${escapeHtml(item.content || '')}</li>`);
+            htmlParts.push(`<!-- /wp:list-item -->`);
+          }
+        }
+        htmlParts.push(`</${tag}>`);
+        htmlParts.push(`<!-- /wp:list -->`);
+        break;
+      }
+
+      case 'core/quote':
+        htmlParts.push(`<!-- wp:quote -->`);
+        htmlParts.push(`<blockquote class="wp-block-quote"><p>${escapeHtml(block.content || '')}</p></blockquote>`);
+        htmlParts.push(`<!-- /wp:quote -->`);
+        break;
+
+      case 'core/code':
+        htmlParts.push(`<!-- wp:code -->`);
+        htmlParts.push(`<pre class="wp-block-code"><code>${escapeHtml(block.content || '')}</code></pre>`);
+        htmlParts.push(`<!-- /wp:code -->`);
+        break;
+    }
+  }
+
+  return htmlParts.join('\n\n');
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\w\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .trim()
+    .slice(0, 50);
+}
+
+function extractTaxonomySuggestions(analysis: ContentAnalysisResult): {
+  categories?: Array<{ term_name: string; is_new: boolean; confidence: 'high' | 'medium' | 'low'; reasoning: string }>;
+  tags?: Array<{ term_name: string; is_new: boolean; confidence: 'high' | 'medium' | 'low'; reasoning: string }>;
+} {
+  const taxonomies: {
+    categories?: Array<{ term_name: string; is_new: boolean; confidence: 'high' | 'medium' | 'low'; reasoning: string }>;
+    tags?: Array<{ term_name: string; is_new: boolean; confidence: 'high' | 'medium' | 'low'; reasoning: string }>;
+  } = {};
+
+  // Suggest categories from detected topics
+  if (analysis.detected_topics.length > 0) {
+    taxonomies.categories = analysis.detected_topics.slice(0, 3).map(topic => ({
+      term_name: topic,
+      is_new: true, // Assume new since we don't have WP context
+      confidence: 'medium' as const,
+      reasoning: 'Detected as a prominent topic in the content',
+    }));
+  }
+
+  // Suggest tags from key phrases
+  if (analysis.key_phrases.length > 0) {
+    taxonomies.tags = analysis.key_phrases.slice(0, 8).map(phrase => ({
+      term_name: phrase,
+      is_new: true,
+      confidence: 'medium' as const,
+      reasoning: 'Frequently occurring term in the content',
+    }));
+  }
+
+  return taxonomies;
 }
 
 /**

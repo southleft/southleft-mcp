@@ -275,3 +275,94 @@ export interface WPError {
     status: number;
   };
 }
+
+// ============================================
+// CONTENT PLANNER TYPES
+// ============================================
+
+/**
+ * A structured content plan produced by the planner tool.
+ * This can be reviewed, modified, and then executed via content_create_post.
+ */
+export interface ContentPlan {
+  // Post metadata
+  title: string;
+  slug?: string;
+  excerpt?: string;
+  recommended_status: 'draft' | 'publish';
+  post_type: string;
+
+  // Content structure as Gutenberg blocks
+  blocks: BlockPlan[];
+
+  // ACF field suggestions (if applicable)
+  acf_fields?: Record<string, ACFFieldSuggestion>;
+
+  // Taxonomy suggestions
+  taxonomies: {
+    categories?: TaxonomySuggestion[];
+    tags?: TaxonomySuggestion[];
+    [custom_taxonomy: string]: TaxonomySuggestion[] | undefined;
+  };
+
+  // Analysis metadata
+  analysis: ContentAnalysis;
+
+  // Execution helpers
+  gutenberg_html?: string; // Pre-rendered block HTML if needed
+}
+
+/**
+ * A planned Gutenberg block
+ */
+export interface BlockPlan {
+  block_name: string;           // e.g., 'core/paragraph', 'core/heading', 'acf/hero'
+  content?: string;             // Text content for the block
+  attributes?: Record<string, unknown>; // Block attributes
+  inner_blocks?: BlockPlan[];   // Nested blocks for containers
+}
+
+/**
+ * A suggested ACF field value
+ */
+export interface ACFFieldSuggestion {
+  field_name: string;
+  field_type: string;
+  suggested_value: unknown;
+  reasoning?: string;
+}
+
+/**
+ * A taxonomy term suggestion
+ */
+export interface TaxonomySuggestion {
+  term_id?: number;              // Populated if existing term
+  term_name: string;
+  term_slug?: string;
+  is_new: boolean;               // True if this would create a new term
+  confidence: 'high' | 'medium' | 'low';
+  reasoning?: string;
+}
+
+/**
+ * Content analysis metadata
+ */
+export interface ContentAnalysis {
+  input_type: 'transcript' | 'notes' | 'outline' | 'article' | 'mixed';
+  detected_topics: string[];
+  key_phrases: string[];
+  word_count: number;
+  estimated_read_time_minutes: number;
+  structure_hints: string[];
+  similar_posts?: SimilarPost[];
+}
+
+/**
+ * A similar existing post for reference
+ */
+export interface SimilarPost {
+  id: number;
+  title: string;
+  slug: string;
+  similarity_reason: string;
+}

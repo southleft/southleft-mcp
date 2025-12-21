@@ -2,9 +2,9 @@
 
 A remote MCP (Model Context Protocol) server running on Cloudflare Workers for AI-assisted WordPress content authoring.
 
-## Current Status: Milestone 2 (READ + WRITE)
+## Current Status: Milestone 3 (CONTENT PLANNER)
 
-This MCP provides **full read and write** access to WordPress content, taxonomies, and media. All write operations support `dry_run=true` (default) for safe preview before execution.
+This MCP provides **full read and write** access to WordPress content, taxonomies, and media, plus **AI-assisted content planning** from raw transcripts, notes, and outlines. All write operations support `dry_run=true` (default) for safe preview before execution.
 
 ## Overview
 
@@ -15,9 +15,7 @@ This MCP server enables Claude and other AI assistants to:
 - Create, update, and delete posts (with dry_run support)
 - Upload and manage media
 - Manage taxonomies (categories, tags, custom taxonomies)
-
-**Coming in Milestone 3:**
-- Content planner tool for AI-assisted authoring from transcripts and notes
+- **Plan content from raw input** - analyze transcripts, notes, or bullet points and generate structured content plans with Gutenberg blocks
 
 ## Technical Implementation
 
@@ -119,6 +117,13 @@ npm run deploy
 - `media_attach` - Attach media to a post (dry_run supported)
 - `media_set_featured` - Set featured image on a post (dry_run supported)
 
+### Content Planner
+- `plan_compose_content` - Analyze raw input (transcript, notes, bullet points) and produce a structured content plan with:
+  - Gutenberg block tree ready for `content_create_post`
+  - Taxonomy suggestions (categories, tags)
+  - Content analysis (topics, key phrases, word count, read time)
+  - Pre-rendered Gutenberg HTML
+
 ## Architecture
 
 ```
@@ -171,7 +176,7 @@ npm run deploy
 
 - [x] **Milestone 1**: MCP connection with read-only tools
 - [x] **Milestone 2**: Write capabilities (create, update, delete posts; media; taxonomies) with dry_run support
-- [ ] **Milestone 3**: Content planner tool for AI-assisted authoring
+- [x] **Milestone 3**: Content planner tool for AI-assisted authoring from transcripts and notes
 
 ## License
 
