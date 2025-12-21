@@ -1924,46 +1924,193 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
 
   server.tool(
     'media_upload',
-    'Upload a media file to WordPress. By default, runs in dry_run mode which validates the upload parameters without actually uploading.',
+    'Upload a media file to WordPress. Supports two sources: base64-encoded data or fetching from a URL. By default, runs in dry_run mode which validates the upload parameters without actually uploading.',
     {
-      file_base64: z.string().describe('Base64-encoded file content'),
-      filename: z.string().describe('Filename including extension (e.g., "photo.jpg")'),
-      mime_type: z.string().describe('MIME type (e.g., "image/jpeg", "image/png", "application/pdf")'),
+      source: z.enum(['base64', 'url']).optional().default('base64').describe('Source type: "base64" for encoded data, "url" to fetch from remote URL'),
+      source_value: z.string().optional().describe('For source="url": the URL to fetch the image from'),
+      file_base64: z.string().optional().describe('For source="base64": Base64-encoded file content'),
+      filename: z.string().optional().describe('Filename including extension (e.g., "photo.jpg"). Auto-detected from URL if not provided.'),
+      mime_type: z.string().optional().describe('MIME type (e.g., "image/jpeg", "image/png"). Auto-detected from URL response if not provided.'),
       title: z.string().optional().describe('Media title'),
       alt_text: z.string().optional().describe('Alt text for images'),
       caption: z.string().optional().describe('Media caption'),
       description: z.string().optional().describe('Media description'),
       dry_run: z.boolean().optional().describe('If true (default), validates without uploading'),
     },
-    async ({ file_base64, filename, mime_type, title, alt_text, caption, description, dry_run = true }) => {
+    async ({ source = 'base64', source_value, file_base64, filename, mime_type, title, alt_text, caption, description, dry_run = true }) => {
+      const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB limit
+      const FETCH_TIMEOUT = 30000; // 30 seconds
+
       try {
-        if (dry_run) {
-          // Validate the base64 and estimate file size
-          const estimatedSize = Math.ceil(file_base64.length * 0.75);
-          const validation = {
-            dry_run: true,
-            action: 'upload_media',
-            filename,
-            mime_type,
-            estimated_size_bytes: estimatedSize,
-            metadata: { title, alt_text, caption, description },
-            message: 'Dry run complete. Set dry_run=false to actually upload the file.',
-          };
-          return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+        let fileBuffer: ArrayBuffer;
+        let finalFilename = filename;
+        let finalMimeType = mime_type;
+
+        // Handle URL source
+        if (source === 'url') {
+          if (!source_value) {
+            return {
+              content: [{ type: 'text', text: 'Error: source_value (URL) is required when source="url"' }],
+              isError: true,
+            };
+          }
+
+          // Validate URL
+          let urlObj: URL;
+          try {
+            urlObj = new URL(source_value);
+            if (!['http:', 'https:'].includes(urlObj.protocol)) {
+              throw new Error('Only HTTP/HTTPS URLs are supported');
+            }
+          } catch (e) {
+            return {
+              content: [{ type: 'text', text: `Error: Invalid URL - ${e instanceof Error ? e.message : 'Unknown error'}` }],
+              isError: true,
+            };
+          }
+
+          // Extract filename from URL if not provided
+          if (!finalFilename) {
+            const pathParts = urlObj.pathname.split('/');
+            const urlFilename = pathParts[pathParts.length - 1];
+            if (urlFilename && urlFilename.includes('.')) {
+              finalFilename = decodeURIComponent(urlFilename);
+            } else {
+              finalFilename = `upload-${Date.now()}.jpg`;
+            }
+          }
+
+          if (dry_run) {
+            const validation = {
+              dry_run: true,
+              action: 'upload_media',
+              source: 'url',
+              source_url: source_value,
+              filename: finalFilename,
+              mime_type: finalMimeType || 'auto-detect',
+              metadata: { title, alt_text, caption, description },
+              message: 'Dry run complete. URL is valid. Set dry_run=false to fetch and upload the file.',
+            };
+            return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+          }
+
+          // Fetch the image with timeout
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT);
+
+          try {
+            const response = await fetch(source_value, {
+              signal: controller.signal,
+              headers: {
+                'User-Agent': 'Southleft-MCP/1.0 (WordPress Media Upload)',
+              },
+            });
+            clearTimeout(timeoutId);
+
+            if (!response.ok) {
+              return {
+                content: [{ type: 'text', text: `Error: Failed to fetch URL - HTTP ${response.status} ${response.statusText}` }],
+                isError: true,
+              };
+            }
+
+            // Check content length
+            const contentLength = response.headers.get('content-length');
+            if (contentLength && parseInt(contentLength) > MAX_FILE_SIZE) {
+              return {
+                content: [{ type: 'text', text: `Error: File too large (${Math.round(parseInt(contentLength) / 1024 / 1024)}MB). Maximum size is 10MB.` }],
+                isError: true,
+              };
+            }
+
+            // Auto-detect mime type from response
+            if (!finalMimeType) {
+              const contentType = response.headers.get('content-type');
+              if (contentType) {
+                finalMimeType = contentType.split(';')[0].trim();
+              } else {
+                // Fallback: guess from filename extension
+                const ext = finalFilename.split('.').pop()?.toLowerCase();
+                const mimeMap: Record<string, string> = {
+                  'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png',
+                  'gif': 'image/gif', 'webp': 'image/webp', 'svg': 'image/svg+xml',
+                  'mp4': 'video/mp4', 'mov': 'video/quicktime', 'webm': 'video/webm',
+                  'pdf': 'application/pdf',
+                };
+                finalMimeType = mimeMap[ext || ''] || 'application/octet-stream';
+              }
+            }
+
+            fileBuffer = await response.arrayBuffer();
+
+            // Verify size after download
+            if (fileBuffer.byteLength > MAX_FILE_SIZE) {
+              return {
+                content: [{ type: 'text', text: `Error: Downloaded file too large (${Math.round(fileBuffer.byteLength / 1024 / 1024)}MB). Maximum size is 10MB.` }],
+                isError: true,
+              };
+            }
+          } catch (fetchError) {
+            clearTimeout(timeoutId);
+            if (fetchError instanceof Error && fetchError.name === 'AbortError') {
+              return {
+                content: [{ type: 'text', text: 'Error: Request timed out (30 seconds). The URL may be slow or unreachable.' }],
+                isError: true,
+              };
+            }
+            throw fetchError;
+          }
+        } else {
+          // Handle base64 source (original logic)
+          if (!file_base64) {
+            return {
+              content: [{ type: 'text', text: 'Error: file_base64 is required when source="base64"' }],
+              isError: true,
+            };
+          }
+          if (!finalFilename) {
+            return {
+              content: [{ type: 'text', text: 'Error: filename is required when source="base64"' }],
+              isError: true,
+            };
+          }
+          if (!finalMimeType) {
+            return {
+              content: [{ type: 'text', text: 'Error: mime_type is required when source="base64"' }],
+              isError: true,
+            };
+          }
+
+          if (dry_run) {
+            const estimatedSize = Math.ceil(file_base64.length * 0.75);
+            const validation = {
+              dry_run: true,
+              action: 'upload_media',
+              source: 'base64',
+              filename: finalFilename,
+              mime_type: finalMimeType,
+              estimated_size_bytes: estimatedSize,
+              metadata: { title, alt_text, caption, description },
+              message: 'Dry run complete. Set dry_run=false to actually upload the file.',
+            };
+            return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+          }
+
+          // Decode base64
+          const binaryString = atob(file_base64);
+          const bytes = new Uint8Array(binaryString.length);
+          for (let i = 0; i < binaryString.length; i++) {
+            bytes[i] = binaryString.charCodeAt(i);
+          }
+          fileBuffer = bytes.buffer;
         }
 
-        // Decode base64 and upload
-        const binaryString = atob(file_base64);
-        const bytes = new Uint8Array(binaryString.length);
-        for (let i = 0; i < binaryString.length; i++) {
-          bytes[i] = binaryString.charCodeAt(i);
-        }
-
+        // Upload to WordPress
         const wpClient = createWPClient();
         const media = await wpClient.uploadMedia({
-          file: bytes.buffer,
-          filename,
-          mime_type,
+          file: fileBuffer,
+          filename: finalFilename!,
+          mime_type: finalMimeType!,
           title,
           alt_text,
           caption,
@@ -1973,15 +2120,15 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
         // Audit log: media upload (M9.2)
         await logAudit('media_upload', 'media', {
           resourceId: media.id,
-          resourceTitle: title || filename,
-          afterState: { filename, mime_type, title, alt_text },
+          resourceTitle: title || finalFilename,
+          afterState: { source, filename: finalFilename, mime_type: finalMimeType, title, alt_text },
         });
 
         return { content: [{ type: 'text', text: JSON.stringify({ success: true, media }, null, 2) }] };
       } catch (error) {
         // Audit log: failed upload (M9.2)
         await logAudit('media_upload', 'media', {
-          resourceTitle: filename,
+          resourceTitle: filename || 'unknown',
           success: false,
           errorMessage: error instanceof Error ? error.message : 'Unknown error',
         });

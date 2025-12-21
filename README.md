@@ -2,14 +2,16 @@
 
 A remote MCP (Model Context Protocol) server running on Cloudflare Workers for AI-assisted WordPress content authoring.
 
-## Current Status: Milestone 9 Complete (83%)
+## Current Status: v1.0 Complete
 
 This MCP provides **full read and write** access to WordPress content, taxonomies, and media, plus **AI-assisted content planning** with comprehensive safety features. All write operations support `dry_run=true` (default) for safe preview before execution.
 
-### What's New
+### Features
 
 - **Multi-Post-Type Templates**: Support for projects, posts (articles), and pages (landing pages)
+- **Rich Media Uploads**: Upload images and videos from URLs directly into WordPress media library
 - **SEO & Yoast Integration**: Auto-generated meta titles, descriptions, and OG images
+- **Pattern Analysis**: Learn from existing content to match site style and block preferences
 - **Safety Features**: Rate limiting, audit logging, and guardrails for dangerous operations
 - **Reversibility**: Trash instead of permanent delete by default
 
@@ -118,13 +120,15 @@ Claude uses: plan_compose_content (post_type: "page", intent: "landing") →
              content_create_from_plan
 ```
 
-### 4. Upload and Attach Images
+### 4. Upload Images from URLs
 
 ```
-You: [Attaches 3 images] "Use these for the project case study"
+You: "Use this image for the hero: https://images.unsplash.com/photo-123.jpg"
 
-Claude uses: media_upload (for each) → plan_compose_content (with asset references)
+Claude uses: media_upload (source: "url") → content_create_post (with media ID)
 ```
+
+**Note:** Chat-attached images cannot be directly passed to MCP tools (protocol limitation). Use public URLs instead—the image will be fetched and imported into WordPress media library.
 
 ### 5. Manage Taxonomies
 
@@ -149,9 +153,10 @@ Claude uses: taxonomy_get_terms → taxonomy_set_terms
 | Tool | Description |
 |------|-------------|
 | `schema_get_post_types` | List all WordPress post types with their capabilities |
-| `schema_get_blocks` | List available Gutenberg blocks |
+| `schema_get_blocks` | List available Gutenberg blocks (filter by namespace, category) |
 | `schema_get_acf_schema` | Get ACF field groups for a post type |
 | `schema_get_templates` | Get authoring templates for content creation guidance |
+| `schema_analyze_patterns` | Analyze existing content to learn block usage patterns and preferences |
 
 ### Content (Read)
 | Tool | Description |
@@ -180,10 +185,195 @@ Claude uses: taxonomy_get_terms → taxonomy_set_terms
 |------|-------------|
 | `media_get` | Get a media item by ID |
 | `media_search` | Search the media library |
-| `media_upload` | Upload a new media file (dry_run supported) |
+| `media_upload` | Upload a new media file from URL or base64 (dry_run supported) |
 | `media_update` | Update media metadata (dry_run supported) |
 | `media_attach` | Attach media to a post (dry_run supported) |
 | `media_set_featured` | Set featured image on a post (dry_run supported) |
+
+---
+
+## Media Upload Workflows
+
+The MCP supports multiple ways to upload images and videos to WordPress.
+
+### Option 1: URL-Based Upload (Recommended for Chat Interfaces)
+
+Upload images from any public URL. The file is fetched and imported into WordPress media library.
+
+```json
+{
+  "source": "url",
+  "source_value": "https://images.unsplash.com/photo-1551434678-e076c223a692?w=1200",
+  "filename": "team-collaboration.jpg",
+  "title": "Team Collaboration",
+  "alt_text": "Team members collaborating in modern office"
+}
+```
+
+**Features:**
+- Auto-detects filename from URL path
+- Auto-detects MIME type from response headers
+- 30-second timeout for large files
+- 10MB file size limit
+- HTTPS URLs required
+
+**Supported sources:** Unsplash, Pexels, Dropbox public links, S3 public URLs, any CDN
+
+### Option 2: Base64 Upload (CLI Only)
+
+For CLI environments, convert local files to base64:
+
+```bash
+# Convert image to base64
+base64 -i photo.jpg | pbcopy
+```
+
+Then use:
+```json
+{
+  "source": "base64",
+  "file_base64": "[paste base64 data]",
+  "filename": "photo.jpg",
+  "mime_type": "image/jpeg",
+  "title": "Photo Title",
+  "alt_text": "Description of the photo"
+}
+```
+
+### Option 3: Reuse Existing Media
+
+Search the WordPress media library for existing assets:
+
+```json
+// Search for existing images
+media_search: { "search": "team meeting", "media_type": "image" }
+
+// Returns media IDs you can reference in content
+```
+
+### Video Upload
+
+Videos work the same way as images:
+
+```json
+{
+  "source": "url",
+  "source_value": "https://videos.pexels.com/video-files/3129671/3129671-sd_640_360_30fps.mp4",
+  "filename": "team-meeting.mp4",
+  "title": "Team Meeting Video",
+  "alt_text": "Short video of team collaboration"
+}
+```
+
+**Supported formats:** MP4, MOV, WebM (whatever WordPress allows)
+
+### Complete Workflow Example
+
+Here's a full workflow creating a blog post with multiple images and video:
+
+```
+1. Upload images from URLs:
+   media_upload (source: "url", "https://unsplash.com/...") → returns media_id: 3247
+   media_upload (source: "url", "https://unsplash.com/...") → returns media_id: 3248
+   media_upload (source: "url", "https://pexels.com/video/...") → returns media_id: 3250
+
+2. Create post with media references:
+   content_create_post:
+     - featured_media: 3247
+     - content: includes wp:image blocks with id:3248
+     - content: includes wp:video block with id:3250
+
+3. Post is created with all media properly attached and rendered
+```
+
+### Real-World Rich Media Example
+
+This example creates a complete article with hero image, inline video, article image, YouTube embed, and taxonomy:
+
+```
+Step 1: Upload media assets
+─────────────────────────────────────────────────────────────────
+media_upload:
+  source: "url"
+  source_value: "https://cdn.example.com/hero-image.png"
+  title: "Article Hero"
+  alt_text: "Hero image description"
+  caption: "Caption for the hero image"
+→ Returns: media_id: 3253
+
+media_upload:
+  source: "url"
+  source_value: "https://cdn.example.com/video.mp4"
+  title: "Explainer Video"
+→ Returns: media_id: 3252
+
+media_upload:
+  source: "url"
+  source_value: "https://cdn.example.com/inline-image.jpg"
+  title: "Supporting Image"
+  alt_text: "Description for accessibility"
+→ Returns: media_id: 3254
+
+Step 2: Create taxonomy terms (if needed)
+─────────────────────────────────────────────────────────────────
+taxonomy_create_term:
+  taxonomy: "category"
+  name: "Investments"
+  dry_run: false
+→ Returns: term_id: 75
+
+taxonomy_create_term:
+  taxonomy: "post_tag"
+  name: "Finance"
+  dry_run: false
+→ Returns: term_id: 76
+
+Step 3: Create the post with all media
+─────────────────────────────────────────────────────────────────
+content_create_post:
+  post_type: "post"
+  title: "Why Companies Must Invest in Design Systems"
+  status: "draft"
+  featured_media: 3253
+  categories: [55, 75]
+  tags: [76, 77, 78]
+  content: |
+    <!-- wp:paragraph -->
+    <p>Introduction paragraph...</p>
+    <!-- /wp:paragraph -->
+
+    <!-- wp:video {"id":3252} -->
+    <figure class="wp-block-video">
+      <video controls src="https://site.com/wp-content/uploads/video.mp4"></video>
+      <figcaption>Video caption here</figcaption>
+    </figure>
+    <!-- /wp:video -->
+
+    <!-- wp:image {"id":3254} -->
+    <figure class="wp-block-image">
+      <img src="https://site.com/wp-content/uploads/image.jpg" alt="Alt text"/>
+      <figcaption>Image caption</figcaption>
+    </figure>
+    <!-- /wp:image -->
+
+    <!-- wp:embed {"url":"https://www.youtube.com/watch?v=VIDEO_ID","type":"video","providerNameSlug":"youtube"} -->
+    <figure class="wp-block-embed is-type-video is-provider-youtube">
+      <div class="wp-block-embed__wrapper">
+        https://www.youtube.com/watch?v=VIDEO_ID
+      </div>
+    </figure>
+    <!-- /wp:embed -->
+  dry_run: false
+→ Returns: post_id: 3255, edit_url, permalink
+```
+
+### Why Chat Attachments Don't Work Directly
+
+The MCP protocol currently has no mechanism to pass user-attached images from chat interfaces (Claude Desktop, browser chat) to MCP tools. This is a [known limitation](https://github.com/modelcontextprotocol/specification/issues/155) being tracked as a P0 priority.
+
+**Workaround:** Upload images to a public URL first (Unsplash, Imgur, Dropbox, your CDN), then share the URL in chat. The `media_upload` tool will fetch and import it into WordPress.
+
+---
 
 ### Content Planner
 | Tool | Description |
@@ -306,8 +496,8 @@ If Yoast SEO is not installed, metadata fields are gracefully skipped.
 ### Rate Limiting
 
 Requests are limited to prevent abuse:
-- **60 requests per minute** (configurable via `RATE_LIMIT_PER_MINUTE`)
-- **500 requests per hour** (configurable via `RATE_LIMIT_PER_HOUR`)
+- **200 requests per minute** (configurable via `RATE_LIMIT_PER_MINUTE`)
+- **5000 requests per hour** (configurable via `RATE_LIMIT_PER_HOUR`)
 
 When exceeded, a `429 Too Many Requests` response is returned with `Retry-After` header.
 
@@ -389,7 +579,7 @@ Warnings don't prevent creation but indicate potential issues:
 |  +---------------------------------------------------------------+ |
 |  +---------------------------------------------------------------+ |
 |  | Safety Layer (M9)                                              | |
-|  | - Rate limiting (60/min, 500/hour)                             | |
+|  | - Rate limiting (200/min, 5000/hour)                           | |
 |  | - Audit logging (90-day retention)                             | |
 |  | - Guardrails (bulk delete, force delete, publish)              | |
 |  +---------------------------------------------------------------+ |
@@ -460,7 +650,7 @@ npx tsx tests/smoke-test-safety-m9.ts
 - [x] **Milestone 7**: SEO & Yoast Metadata Support
 - [x] **Milestone 8**: Multi-Post-Type Templates
 - [x] **Milestone 9**: Safety, Auditing, and Guardrails
-- [ ] **Milestone 10**: Developer Ergonomics & Documentation (In Progress)
+- [x] **Milestone 10**: Developer Ergonomics & Documentation
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for detailed task breakdown.
 
