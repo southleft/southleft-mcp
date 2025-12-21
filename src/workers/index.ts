@@ -31,6 +31,11 @@ import type { Session } from '../session/types.js';
 import { createEmptySession, isSessionAuthenticated } from '../session/types.js';
 import { createHealthResponse } from '../tools/health.js';
 import { WordPressClient } from '../wordpress/client.js';
+import {
+  matchTerms,
+  collectTermWarnings,
+  type EnhancedTermSuggestion,
+} from '../wordpress/term-matcher.js';
 
 // ============================================
 // MCP Helper Functions
@@ -2007,8 +2012,8 @@ This tool does NOT write to WordPress. Use content_create_from_plan to execute.`
           validation.confidence_notes.push('Could not fetch ACF schema for validation');
         }
 
-        // Build taxonomy suggestions
-        const taxonomySuggestions = await buildTaxonomySuggestions(wpClient, taxonomies, extractedFacts);
+        // Build taxonomy suggestions with enhanced matching (M6)
+        const taxonomySuggestions = await buildTaxonomySuggestions(wpClient, taxonomies, extractedFacts, validation);
 
         // Build media plan
         const mediaPlan = buildMediaPlan(assets || [], blockTree, validation);
@@ -2633,7 +2638,9 @@ function validateAcfPayload(
 }
 
 /**
- * Build taxonomy suggestions by checking existing terms
+ * Build taxonomy suggestions by checking existing terms.
+ * Uses enhanced term matching with fuzzy search, slug matching,
+ * and near-duplicate detection (Milestone 6).
  */
 async function buildTaxonomySuggestions(
   wpClient: import('../wordpress/client').WordPressClient,
@@ -2642,16 +2649,17 @@ async function buildTaxonomySuggestions(
     industry?: string[];
     post_tag?: string[];
   },
-  facts?: ExtractedFacts
+  _facts?: ExtractedFacts,
+  validation?: PlanValidation
 ): Promise<{
   capability?: TaxonomySuggestion[];
   industry?: TaxonomySuggestion[];
   post_tag?: TaxonomySuggestion[];
 }> {
   const suggestions: {
-    capability?: TaxonomySuggestion[];
-    industry?: TaxonomySuggestion[];
-    post_tag?: TaxonomySuggestion[];
+    capability?: EnhancedTermSuggestion[];
+    industry?: EnhancedTermSuggestion[];
+    post_tag?: EnhancedTermSuggestion[];
   } = {};
 
   const taxonomiesToCheck = ['capability', 'industry', 'post_tag'] as const;
@@ -2660,52 +2668,54 @@ async function buildTaxonomySuggestions(
     const termNames = providedTaxonomies?.[taxonomy] || [];
     if (termNames.length === 0) continue;
 
-    const termSuggestions: TaxonomySuggestion[] = [];
-
-    // Try to find existing terms
     try {
+      // Fetch existing terms for matching
       const existingTerms = await wpClient.getTerms(taxonomy, { per_page: 100 });
-      const existingTermMap = new Map(
-        existingTerms.terms.map(t => [t.name.toLowerCase(), t])
-      );
 
-      for (const termName of termNames) {
-        const existing = existingTermMap.get(termName.toLowerCase());
-        if (existing) {
-          termSuggestions.push({
-            term_id: existing.id,
-            term_name: existing.name,
-            term_slug: existing.slug,
-            is_new: false,
-            confidence: 'high',
-          });
-        } else {
-          termSuggestions.push({
-            term_name: termName,
-            term_slug: slugify(termName),
-            is_new: true,
-            confidence: 'medium',
-          });
-        }
+      // Use enhanced term matching with fuzzy search and near-duplicate detection
+      const termSuggestions = matchTerms(termNames, existingTerms.terms, taxonomy);
+
+      // Collect warnings and add to validation
+      if (validation) {
+        const termWarnings = collectTermWarnings({ [taxonomy]: termSuggestions });
+        validation.warnings.push(...termWarnings);
+      }
+
+      if (termSuggestions.length > 0) {
+        suggestions[taxonomy] = termSuggestions;
       }
     } catch {
-      // If we can't fetch terms, mark all as potentially new
-      for (const termName of termNames) {
-        termSuggestions.push({
-          term_name: termName,
-          term_slug: slugify(termName),
-          is_new: true,
-          confidence: 'low',
-        });
-      }
-    }
+      // If we can't fetch terms, mark all as potentially new with low confidence
+      const fallbackSuggestions: EnhancedTermSuggestion[] = termNames.map(termName => ({
+        term_name: termName,
+        term_slug: slugify(termName),
+        is_new: true,
+        confidence: 'low' as const,
+        warnings: [{
+          code: 'TERM_FETCH_FAILED',
+          message: `Could not fetch existing ${taxonomy} terms to validate "${termName}"`,
+          field: `taxonomy.${taxonomy}`,
+          suggestion: 'Verify this term manually in WordPress',
+        }],
+        hasAmbiguousMatch: false,
+        alternativeTerms: [],
+      }));
 
-    if (termSuggestions.length > 0) {
-      suggestions[taxonomy] = termSuggestions;
+      if (validation) {
+        const termWarnings = collectTermWarnings({ [taxonomy]: fallbackSuggestions });
+        validation.warnings.push(...termWarnings);
+      }
+
+      suggestions[taxonomy] = fallbackSuggestions;
     }
   }
 
-  return suggestions;
+  // Return as TaxonomySuggestion (EnhancedTermSuggestion extends it)
+  return suggestions as {
+    capability?: TaxonomySuggestion[];
+    industry?: TaxonomySuggestion[];
+    post_tag?: TaxonomySuggestion[];
+  };
 }
 
 /**

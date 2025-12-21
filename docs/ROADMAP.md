@@ -2,7 +2,7 @@
 
 > **Status**: Implementation Phase
 > **Last Updated**: 2024-12-20
-> **Current Version**: Milestone 5 Complete
+> **Current Version**: Milestone 6 Complete
 
 ## Overview
 
@@ -17,7 +17,7 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 ### Upcoming Milestones
 - [x] **Milestone 4**: Real-World Smoke Test Workflows
 - [x] **Milestone 5**: Asset Upload UX
-- [ ] **Milestone 6**: Taxonomy & Term Matching Hardening
+- [x] **Milestone 6**: Taxonomy & Term Matching Hardening
 - [ ] **Milestone 7**: SEO & Yoast Metadata Support
 - [ ] **Milestone 8**: Multi-Post-Type Templates
 - [ ] **Milestone 9**: Safety, Auditing, and Guardrails
@@ -104,28 +104,28 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 
 | ID | Task | Description | Acceptance Criteria | Status |
 |----|------|-------------|---------------------|--------|
-| 6.1 | Improve Term Matching Algorithm | Better matching for existing terms | Matches case-insensitive, slug-aware | Not Started |
-| 6.1.1 | - Case normalization | "Web Development" matches "web development" | Case-insensitive match | Not Started |
-| 6.1.2 | - Slug matching | "web-development" matches term with that slug | Slug-based lookup | Not Started |
-| 6.1.3 | - Near-duplicate detection | "Web Dev" flagged as similar to "Web Development" | Similarity warning | Not Started |
-| 6.2 | Term Creation Workflow | Gated term creation with preview | No accidental term creation | Not Started |
-| 6.2.1 | - dry_run proposes creation | Show "would create term: X" | Proposal in dry_run output | Not Started |
-| 6.2.2 | - Confirm creates term | Only create on dry_run=false | Term exists after confirm | Not Started |
-| 6.2.3 | - Report created terms | Return list of newly created terms | created_terms in response | Not Started |
-| 6.3 | Taxonomy-Specific Rules | Custom rules per taxonomy | Rules enforced | Not Started |
-| 6.3.1 | - Capability taxonomy rules | Only allow known capabilities or flag new | Validation for capability | Not Started |
-| 6.3.2 | - Industry taxonomy rules | Only allow known industries or flag new | Validation for industry | Not Started |
-| 6.3.3 | - Tag taxonomy rules | Tags more permissive, but warn on duplicates | Appropriate warnings | Not Started |
-| 6.4 | Ambiguous Match Handling | Warn when multiple terms could match | User can disambiguate | Not Started |
-| 6.4.1 | - Detect ambiguous matches | "Dev" could match "Development" or "Developer" | Ambiguity detected | Not Started |
-| 6.4.2 | - Include in validation warnings | Warning with candidates listed | Warning with options | Not Started |
-| 6.4.3 | - Allow explicit term_id override | User can specify exact term_id | Override works | Not Started |
-| 6.5 | Test Suite for Taxonomy | Test cases for matching edge cases | All edge cases covered | Not Started |
-| 6.5.1 | - Exact match test | "Web Development" finds exact term | Test passes | Not Started |
-| 6.5.2 | - Case-insensitive test | "WEB DEVELOPMENT" finds term | Test passes | Not Started |
-| 6.5.3 | - Slug match test | "web-development" finds term | Test passes | Not Started |
-| 6.5.4 | - Near-duplicate test | "Web Dev" warns about "Web Development" | Test passes | Not Started |
-| 6.5.5 | - New term creation test | New term created only on confirm | Test passes | Not Started |
+| 6.1 | Improve Term Matching Algorithm | Better matching for existing terms | Matches case-insensitive, slug-aware | Complete |
+| 6.1.1 | - Case normalization | "Web Development" matches "web development" | Case-insensitive match | Complete |
+| 6.1.2 | - Slug matching | "web-development" matches term with that slug | Slug-based lookup | Complete |
+| 6.1.3 | - Near-duplicate detection | "Web Dev" flagged as similar to "Web Development" | Similarity warning | Complete |
+| 6.2 | Term Creation Workflow | Gated term creation with preview | No accidental term creation | Complete |
+| 6.2.1 | - dry_run proposes creation | Show "would create term: X" | Proposal in dry_run output | Complete |
+| 6.2.2 | - Confirm creates term | Only create on dry_run=false | Term exists after confirm | Complete |
+| 6.2.3 | - Report created terms | Return list of newly created terms | created_terms in response | Complete |
+| 6.3 | Taxonomy-Specific Rules | Custom rules per taxonomy | Rules enforced | Complete |
+| 6.3.1 | - Capability taxonomy rules | Only allow known capabilities or flag new | Validation for capability | Complete |
+| 6.3.2 | - Industry taxonomy rules | Only allow known industries or flag new | Validation for industry | Complete |
+| 6.3.3 | - Tag taxonomy rules | Tags more permissive, but warn on duplicates | Appropriate warnings | Complete |
+| 6.4 | Ambiguous Match Handling | Warn when multiple terms could match | User can disambiguate | Complete |
+| 6.4.1 | - Detect ambiguous matches | "Dev" could match "Development" or "Developer" | Ambiguity detected | Complete |
+| 6.4.2 | - Include in validation warnings | Warning with candidates listed | Warning with options | Complete |
+| 6.4.3 | - Allow explicit term_id override | User can specify exact term_id | Override works | Complete |
+| 6.5 | Test Suite for Taxonomy | Test cases for matching edge cases | All edge cases covered | Complete |
+| 6.5.1 | - Exact match test | "Web Development" finds exact term | Test passes | Complete |
+| 6.5.2 | - Case-insensitive test | "WEB DEVELOPMENT" finds term | Test passes | Complete |
+| 6.5.3 | - Slug match test | "web-development" finds term | Test passes | Complete |
+| 6.5.4 | - Near-duplicate test | "Web Dev" warns about "Web Development" | Test passes | Complete |
+| 6.5.5 | - New term creation test | New term created only on confirm | Test passes | Complete |
 
 ---
 
@@ -285,12 +285,12 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 |-----------|-------|-----------|-------------|--------|
 | M4: Smoke Tests | 7 | 16 | 23 | Complete |
 | M5: Asset Upload | 6 | 15 | 21 | Complete |
-| M6: Taxonomy | 5 | 14 | 19 | Not Started |
+| M6: Taxonomy | 5 | 14 | 19 | Complete |
 | M7: SEO/Yoast | 5 | 12 | 17 | Not Started |
 | M8: Multi-Template | 6 | 16 | 22 | Not Started |
 | M9: Safety | 6 | 17 | 23 | Not Started |
 | M10: Documentation | 7 | 18 | 25 | Not Started |
-| **TOTAL** | **42** | **108** | **150** | **29% Complete** |
+| **TOTAL** | **42** | **108** | **150** | **42% Complete** |
 
 ---
 
