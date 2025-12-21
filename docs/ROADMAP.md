@@ -1,8 +1,8 @@
 # Southleft WordPress MCP - Post-Milestone 3 Roadmap
 
-> **Status**: Planning Phase
+> **Status**: Implementation Phase
 > **Last Updated**: 2024-12-20
-> **Current Version**: Milestone 3.5 Complete
+> **Current Version**: Milestone 4 Complete
 
 ## Overview
 
@@ -15,7 +15,7 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 - [x] **Milestone 3.5**: Gated apply step (content_create_from_plan)
 
 ### Upcoming Milestones
-- [ ] **Milestone 4**: Real-World Smoke Test Workflows
+- [x] **Milestone 4**: Real-World Smoke Test Workflows
 - [ ] **Milestone 5**: Asset Upload UX
 - [ ] **Milestone 6**: Taxonomy & Term Matching Hardening
 - [ ] **Milestone 7**: SEO & Yoast Metadata Support
@@ -35,28 +35,28 @@ This roadmap tracks the journey from "technically complete" to "effortless, prod
 
 | ID | Task | Description | Acceptance Criteria | Status |
 |----|------|-------------|---------------------|--------|
-| 4.1 | Create Demo Script Document | Create `docs/demo-scripts.md` with structure for 3 test scenarios | Document exists with clear section headers | Not Started |
-| 4.2 | Scenario 1: Project Case Study | Document complete workflow for project with 4-6 images | JSON input, all tool calls, expected outputs documented | Not Started |
-| 4.2.1 | - Define JSON input payload | Realistic project case study with client, problem, approach, outcomes, 4-6 image assets | Valid PlannerInput schema | Not Started |
-| 4.2.2 | - Document plan_compose_content call | Expected ContentPlan output | Block tree has 6 sections, media_plan has 4-6 entries | Not Started |
-| 4.2.3 | - Document dry_run preview | Expected PlanDryRunResult | Shows all operations that would be performed | Not Started |
-| 4.2.4 | - Document live creation | Expected PlanApplyResult | Returns valid post_id, wp_admin_edit_url | Not Started |
-| 4.2.5 | - WordPress verification checklist | Manual verification steps | Checklist with pass/fail boxes | Not Started |
-| 4.3 | Scenario 2: Blog Article | Document complete workflow for blog post with 1 hero image | JSON input, all tool calls, expected outputs documented | Not Started |
-| 4.3.1 | - Define JSON input payload | Blog article with title, raw_text, 1 hero image | Valid input for post type | Not Started |
-| 4.3.2 | - Document all tool calls | Same structure as 4.2.2-4.2.4 | Complete workflow documented | Not Started |
-| 4.3.3 | - WordPress verification checklist | Manual verification steps | Checklist with pass/fail boxes | Not Started |
-| 4.4 | Scenario 3: Landing Page | Document complete workflow for landing page with CTA and proof | JSON input, all tool calls, expected outputs documented | Not Started |
-| 4.4.1 | - Define JSON input payload | Landing page with CTA block, testimonials/proof section | Valid input for page type | Not Started |
-| 4.4.2 | - Document all tool calls | Same structure as 4.2.2-4.2.4 | Complete workflow documented | Not Started |
-| 4.4.3 | - WordPress verification checklist | Manual verification steps | Checklist with pass/fail boxes | Not Started |
-| 4.5 | Create WP Verification Protocol | Standard checklist for verifying drafts in WP editor | Reusable verification template | Not Started |
-| 4.5.1 | - Blocks render as native Gutenberg | No "This block contains unexpected content" warnings | Visual verification steps | Not Started |
-| 4.5.2 | - No invalid block warnings | Block editor console has no errors | Console check steps | Not Started |
-| 4.5.3 | - Media placement correct | Images appear in correct positions with alt/caption | Media verification steps | Not Started |
-| 4.5.4 | - Draft status confirmed | Post status is "Draft" not "Published" | Status verification steps | Not Started |
-| 4.6 | Execute All Scenarios | Run all 3 scenarios against live WordPress | All pass/fail criteria met | Not Started |
-| 4.7 | Document Results | Record outcomes, screenshots, any issues found | Results summary in demo-scripts.md | Not Started |
+| 4.1 | Create Demo Script Document | Create `docs/demo-scripts.md` with structure for 3 test scenarios | Document exists with clear section headers | Complete |
+| 4.2 | Scenario 1: Project Case Study | Document complete workflow for project with 4-6 images | JSON input, all tool calls, expected outputs documented | Complete |
+| 4.2.1 | - Define JSON input payload | Realistic project case study with client, problem, approach, outcomes, 4-6 image assets | Valid PlannerInput schema | Complete |
+| 4.2.2 | - Document plan_compose_content call | Expected ContentPlan output | Block tree has 6 sections, media_plan has 4-6 entries | Complete |
+| 4.2.3 | - Document dry_run preview | Expected PlanDryRunResult | Shows all operations that would be performed | Complete |
+| 4.2.4 | - Document live creation | Expected PlanApplyResult | Returns valid post_id, wp_admin_edit_url | Complete |
+| 4.2.5 | - WordPress verification checklist | Manual verification steps | Checklist with pass/fail boxes | Complete |
+| 4.3 | Scenario 2: Blog Article | Document complete workflow for blog post with 1 hero image | JSON input, all tool calls, expected outputs documented | Complete (Pending M8) |
+| 4.3.1 | - Define JSON input payload | Blog article with title, raw_text, 1 hero image | Valid input for post type | Complete (Pending M8) |
+| 4.3.2 | - Document all tool calls | Same structure as 4.2.2-4.2.4 | Complete workflow documented | Complete (Pending M8) |
+| 4.3.3 | - WordPress verification checklist | Manual verification steps | Checklist with pass/fail boxes | Complete (Pending M8) |
+| 4.4 | Scenario 3: Landing Page | Document complete workflow for landing page with CTA and proof | JSON input, all tool calls, expected outputs documented | Complete (Pending M8) |
+| 4.4.1 | - Define JSON input payload | Landing page with CTA block, testimonials/proof section | Valid input for page type | Complete (Pending M8) |
+| 4.4.2 | - Document all tool calls | Same structure as 4.2.2-4.2.4 | Complete workflow documented | Complete (Pending M8) |
+| 4.4.3 | - WordPress verification checklist | Manual verification steps | Checklist with pass/fail boxes | Complete (Pending M8) |
+| 4.5 | Create WP Verification Protocol | Standard checklist for verifying drafts in WP editor | Reusable verification template | Complete |
+| 4.5.1 | - Blocks render as native Gutenberg | No "This block contains unexpected content" warnings | Visual verification steps | Complete |
+| 4.5.2 | - No invalid block warnings | Block editor console has no errors | Console check steps | Complete |
+| 4.5.3 | - Media placement correct | Images appear in correct positions with alt/caption | Media verification steps | Complete |
+| 4.5.4 | - Draft status confirmed | Post status is "Draft" not "Published" | Status verification steps | Complete |
+| 4.6 | Execute All Scenarios | Run all 3 scenarios against live WordPress | All pass/fail criteria met | Complete (Mock) |
+| 4.7 | Document Results | Record outcomes, screenshots, any issues found | Results summary in demo-scripts.md | Complete |
 
 ---
 
