@@ -1005,13 +1005,40 @@ function registerWordPressTools(
 
   server.tool(
     'schema_get_post_types',
-    'Get all registered WordPress post types with their taxonomies and capabilities.',
-    {},
-    async () => {
+    'Get registered WordPress post types. Use summary=true for a compact list (recommended for initial discovery). Use public_only=true to filter to public post types only.',
+    {
+      public_only: z.boolean().optional().describe('Only return public post types (default: false)'),
+      summary: z.boolean().optional().describe('Return compact summary with just name, label, and rest_base (default: false, recommended for initial discovery)'),
+    },
+    async ({ public_only, summary }) => {
       try {
         const wpClient = createWPClient();
-        const postTypes = await wpClient.getPostTypes();
-        return { content: [{ type: 'text', text: JSON.stringify(postTypes, null, 2) }] };
+        const response = await wpClient.getPostTypes();
+        let postTypes = response.post_types;
+
+        // Filter to public only if requested
+        if (public_only) {
+          postTypes = postTypes.filter(pt => pt.public);
+        }
+
+        // Return summary if requested (much smaller context)
+        if (summary) {
+          const summaryData = postTypes.map(pt => ({
+            name: pt.name,
+            label: pt.label,
+            rest_base: pt.rest_base,
+            hierarchical: pt.hierarchical,
+            has_archive: pt.has_archive,
+          }));
+          return {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({ post_types: summaryData, count: summaryData.length, note: 'Summary mode. Use summary=false for full details.' }, null, 2)
+            }]
+          };
+        }
+
+        return { content: [{ type: 'text', text: JSON.stringify({ post_types: postTypes, count: postTypes.length }, null, 2) }] };
       } catch (error) {
         return {
           content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
@@ -1023,13 +1050,91 @@ function registerWordPressTools(
 
   server.tool(
     'schema_get_blocks',
-    'Get all registered Gutenberg blocks with their attributes and supports.',
-    {},
-    async () => {
+    `Get registered Gutenberg blocks. This can return 100+ blocks, so use filters to reduce context:
+- summary=true: Returns just name, title, category (recommended for discovery)
+- namespace: Filter by namespace (e.g., 'core', 'acf', 'southleft')
+- category: Filter by block category
+- search: Text search in block name/title`,
+    {
+      namespace: z.string().optional().describe('Filter blocks by namespace (e.g., "core", "acf", "southleft")'),
+      category: z.string().optional().describe('Filter blocks by category (e.g., "text", "media", "design")'),
+      search: z.string().optional().describe('Search blocks by name or title'),
+      summary: z.boolean().optional().describe('Return compact summary with just name, title, category (default: false, recommended for discovery)'),
+      per_page: z.number().optional().describe('Number of blocks per page (default: all)'),
+      page: z.number().optional().describe('Page number for pagination (default: 1)'),
+    },
+    async ({ namespace, category, search, summary, per_page, page = 1 }) => {
       try {
         const wpClient = createWPClient();
-        const blocks = await wpClient.getBlocks();
-        return { content: [{ type: 'text', text: JSON.stringify(blocks, null, 2) }] };
+        const response = await wpClient.getBlocks();
+        let blocks = response.blocks;
+
+        // Filter by namespace
+        if (namespace) {
+          blocks = blocks.filter(b => b.name.startsWith(`${namespace}/`));
+        }
+
+        // Filter by category
+        if (category) {
+          blocks = blocks.filter(b => b.category === category);
+        }
+
+        // Filter by search term
+        if (search) {
+          const searchLower = search.toLowerCase();
+          blocks = blocks.filter(b =>
+            b.name.toLowerCase().includes(searchLower) ||
+            b.title.toLowerCase().includes(searchLower) ||
+            (b.description && b.description.toLowerCase().includes(searchLower))
+          );
+        }
+
+        const totalBlocks = blocks.length;
+
+        // Paginate if requested
+        if (per_page) {
+          const start = (page - 1) * per_page;
+          blocks = blocks.slice(start, start + per_page);
+        }
+
+        // Return summary if requested (much smaller context)
+        if (summary) {
+          const summaryData = blocks.map(b => ({
+            name: b.name,
+            title: b.title,
+            category: b.category,
+          }));
+          return {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                blocks: summaryData,
+                count: summaryData.length,
+                total: totalBlocks,
+                namespaces: response.namespaces,
+                note: 'Summary mode. Use summary=false for full block details including attributes and supports.'
+              }, null, 2)
+            }]
+          };
+        }
+
+        // Group by namespace for easier reading
+        const grouped = response.grouped;
+
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              blocks,
+              grouped: namespace ? undefined : grouped,
+              count: blocks.length,
+              total: totalBlocks,
+              namespaces: response.namespaces,
+              page: per_page ? page : undefined,
+              per_page: per_page || undefined,
+            }, null, 2)
+          }]
+        };
       } catch (error) {
         return {
           content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
