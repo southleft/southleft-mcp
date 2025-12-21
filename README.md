@@ -288,84 +288,31 @@ Here's a full workflow creating a blog post with multiple images and video:
 
 ### Real-World Rich Media Example
 
-This example creates a complete article with hero image, inline video, article image, YouTube embed, and taxonomy:
+Just chat naturally and include your URLs. The AI handles everything else:
 
 ```
-Step 1: Upload media assets
-─────────────────────────────────────────────────────────────────
-media_upload:
-  source: "url"
-  source_value: "https://cdn.example.com/hero-image.png"
-  title: "Article Hero"
-  alt_text: "Hero image description"
-  caption: "Caption for the hero image"
-→ Returns: media_id: 3253
+You: "Write a blog post about why financial institutions should invest in design
+      systems for long-term growth and faster product development.
 
-media_upload:
-  source: "url"
-  source_value: "https://cdn.example.com/video.mp4"
-  title: "Explainer Video"
-→ Returns: media_id: 3252
+      Use this for the hero image (add a caption about design systems enabling scale):
+      https://cdn.example.com/design-system-hero.png
 
-media_upload:
-  source: "url"
-  source_value: "https://cdn.example.com/inline-image.jpg"
-  title: "Supporting Image"
-  alt_text: "Description for accessibility"
-→ Returns: media_id: 3254
+      Include this explainer video in the article:
+      https://cdn.example.com/workflow-video.mp4
 
-Step 2: Create taxonomy terms (if needed)
-─────────────────────────────────────────────────────────────────
-taxonomy_create_term:
-  taxonomy: "category"
-  name: "Investments"
-  dry_run: false
-→ Returns: term_id: 75
+      Also embed this YouTube video: https://www.youtube.com/watch?v=abc123
 
-taxonomy_create_term:
-  taxonomy: "post_tag"
-  name: "Finance"
-  dry_run: false
-→ Returns: term_id: 76
-
-Step 3: Create the post with all media
-─────────────────────────────────────────────────────────────────
-content_create_post:
-  post_type: "post"
-  title: "Why Companies Must Invest in Design Systems"
-  status: "draft"
-  featured_media: 3253
-  categories: [55, 75]
-  tags: [76, 77, 78]
-  content: |
-    <!-- wp:paragraph -->
-    <p>Introduction paragraph...</p>
-    <!-- /wp:paragraph -->
-
-    <!-- wp:video {"id":3252} -->
-    <figure class="wp-block-video">
-      <video controls src="https://site.com/wp-content/uploads/video.mp4"></video>
-      <figcaption>Video caption here</figcaption>
-    </figure>
-    <!-- /wp:video -->
-
-    <!-- wp:image {"id":3254} -->
-    <figure class="wp-block-image">
-      <img src="https://site.com/wp-content/uploads/image.jpg" alt="Alt text"/>
-      <figcaption>Image caption</figcaption>
-    </figure>
-    <!-- /wp:image -->
-
-    <!-- wp:embed {"url":"https://www.youtube.com/watch?v=VIDEO_ID","type":"video","providerNameSlug":"youtube"} -->
-    <figure class="wp-block-embed is-type-video is-provider-youtube">
-      <div class="wp-block-embed__wrapper">
-        https://www.youtube.com/watch?v=VIDEO_ID
-      </div>
-    </figure>
-    <!-- /wp:embed -->
-  dry_run: false
-→ Returns: post_id: 3255, edit_url, permalink
+      Put it in AI and Investments categories. Tag it with Finance, New York,
+      and Sales Growth."
 ```
+
+The AI will:
+1. Upload the images and video to WordPress
+2. Create any missing taxonomy terms
+3. Generate the article with proper Gutenberg blocks
+4. Embed the YouTube video
+5. Set the featured image with your caption
+6. Create the post as a draft for your review
 
 ### Why Chat Attachments Don't Work Directly
 
