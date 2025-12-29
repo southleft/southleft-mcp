@@ -956,6 +956,21 @@ function registerWordPressTools(
     });
   };
 
+  // Helper to create minimal post summary for write operation responses
+  // Reduces response size from ~97K to ~500 chars for content-heavy posts
+  const createPostSummary = (post: WPPost) => ({
+    id: post.id,
+    title: typeof post.title === 'object' ? post.title.rendered : post.title,
+    slug: post.slug,
+    status: post.status,
+    type: post.type,
+    link: post.link,
+    modified: post.modified,
+    modified_gmt: post.modified_gmt,
+    // Include wp_admin_edit_url for convenience
+    wp_admin_edit_url: session?.wpSiteUrl ? `${session.wpSiteUrl}/wp-admin/post.php?post=${post.id}&action=edit` : undefined,
+  });
+
   // Helper to log audit entries (M9.2)
   const logAudit = async (
     action: AuditAction,
@@ -1475,7 +1490,7 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
           afterState: { post_type: postTypeName, status: postData.status || 'draft', title: postData.title },
         });
 
-        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post: createPostSummary(post) }, null, 2) }] };
       } catch (error) {
         // Audit log: failed creation (M9.2)
         await logAudit('post_create', 'post', {
@@ -1586,7 +1601,7 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
           afterState: { title: updateData.title, status: updateData.status, ...updateData },
         });
 
-        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post, acf_update: acfResult }, null, 2) }] };
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post: createPostSummary(post), acf_update: acfResult }, null, 2) }] };
       } catch (error) {
         // Audit log: failed update (M9.2)
         await logAudit('post_update', 'post', {
@@ -1723,7 +1738,7 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
           metadata: { status_change: `${currentPost.status} -> ${status}` },
         });
 
-        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post: createPostSummary(post) }, null, 2) }] };
       } catch (error) {
         // Audit log: failed status change (M9.2)
         await logAudit('post_update', 'post', {
@@ -1885,7 +1900,7 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
           metadata: { taxonomy, post_type: postTypeName },
         });
 
-        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post: createPostSummary(post) }, null, 2) }] };
       } catch (error) {
         // Audit log: failed term assignment (M9.2)
         await logAudit('taxonomy_assign', 'taxonomy', {
@@ -2285,7 +2300,7 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
         }
 
         const post = await wpClient.setFeaturedImage(postTypeName, post_id, media_id);
-        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post }, null, 2) }] };
+        return { content: [{ type: 'text', text: JSON.stringify({ success: true, post: createPostSummary(post) }, null, 2) }] };
       } catch (error) {
         return {
           content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
