@@ -289,7 +289,7 @@ export type PlannerPostType = 'project' | 'post' | 'page';
  * Intent options per post type
  */
 export type ProjectIntent = 'case_study' | 'announcement' | 'thought_leadership';
-export type PostIntent = 'how_to' | 'opinion' | 'news' | 'tutorial' | 'listicle';
+export type PostIntent = 'how_to' | 'opinion' | 'news' | 'tutorial' | 'listicle' | 'thought_leadership';
 export type PageIntent = 'landing' | 'about' | 'contact' | 'services' | 'resources';
 export type PlannerIntent = ProjectIntent | PostIntent | PageIntent;
 
@@ -336,6 +336,8 @@ export interface PlannerAsset {
   notes?: string; // Additional context about the asset
   alt_text?: string; // Explicit alt text (optional, will use caption as fallback)
   featured?: boolean; // If true, use as featured image for the post
+  width?: number; // Image width in pixels (for aspect ratio calculation)
+  height?: number; // Image height in pixels (for aspect ratio calculation)
 }
 
 // ============================================
@@ -483,6 +485,9 @@ export interface ExtractedFacts {
   outcomes: string[];
   metrics: string[];
   extraction_confidence: 'high' | 'medium' | 'low';
+  // Testimonial quote detection
+  testimonial_quote: string | null;
+  testimonial_attribution: string | null; // e.g., "Sarah Chen, Marketing Director"
 }
 
 /**
@@ -511,17 +516,26 @@ export const PLANNER_BLOCK_ALLOWLIST_V1 = [
   'core/list',
   'core/list-item',
   'core/quote',
+  'core/table',
 
   // Core media blocks
   'core/image',
   'core/gallery',
   'core/video',
+  'core/embed', // YouTube, Vimeo, Twitter, Spotify, etc.
+  'core/cover', // Hero-like sections with background media
 
-  // Core layout (minimal)
+  // Core layout
   'core/group',
   'core/columns',
   'core/column',
   'core/separator',
+  'core/spacer',
+  'core/buttons',
+  'core/button',
+
+  // Third-party blocks
+  'prismatic/blocks', // Code syntax highlighting
 
   // ACF blocks will be added dynamically based on schema
 ] as const;
@@ -555,10 +569,11 @@ export const BLOCK_PREFERENCES: Record<string, string[]> = {
   // Section types (used in template generation)
   hero: ['acf/hero', 'core/cover', 'core/group'],
   cta: ['acf/cta', 'core/buttons', 'core/paragraph'],
-  testimonial: ['acf/testimonials', 'core/quote'],
-  proof: ['acf/testimonials', 'acf/partners', 'core/quote'],
+  testimonial: ['acf/testimonial', 'core/quote'],
+  proof: ['acf/testimonial', 'acf/partners', 'core/quote'],
   services: ['acf/services', 'core/list', 'core/columns'],
   projects: ['acf/projects', 'core/gallery', 'core/columns'],
+  insights: ['acf/insights', 'core/list', 'core/columns'], // Blog posts, articles, related content
   artifacts: ['acf/image-grid', 'acf/slideshow', 'core/gallery', 'core/image'],
 
   // Content types (generic)
@@ -571,6 +586,19 @@ export const BLOCK_PREFERENCES: Record<string, string[]> = {
   accordion: ['acf/accordion', 'core/details'],
   pricing: ['acf/pricing', 'core/table'],
   faq: ['acf/accordion', 'core/details'],
+
+  // Media embeds (YouTube, Vimeo, Twitter, Spotify, etc.)
+  embed: ['core/embed'],
+  video: ['core/embed', 'acf/slideshow', 'core/video'],
+
+  // Code blocks
+  code: ['prismatic/blocks', 'core/code'],
+
+  // Content aliases
+  blog: ['acf/insights', 'core/list'],
+  articles: ['acf/insights', 'core/list'],
+  posts: ['acf/insights', 'core/list'],
+  related: ['acf/insights', 'acf/projects', 'core/list'],
 };
 
 /**

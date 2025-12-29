@@ -43,6 +43,15 @@ import {
 import { loadWorkersConfig } from './config.js';
 import { KVSessionStore } from './kv-session-store.js';
 import type { Session } from '../session/types.js';
+import {
+  createContentDrivenPlan,
+  toBlockTreeFormat,
+  getAnalysisSummary,
+  parsePatternResponse,
+  cachePatternData,
+  getCachedPatternData,
+} from '../planner/index.js';
+import type { PatternData } from '../planner/types.js';
 import { createEmptySession, isSessionAuthenticated } from '../session/types.js';
 import { createHealthResponse } from '../tools/health.js';
 import { WordPressClient } from '../wordpress/client.js';
@@ -51,6 +60,12 @@ import {
   collectTermWarnings,
   type EnhancedTermSuggestion,
 } from '../wordpress/term-matcher.js';
+import {
+  blockTemplateRegistry,
+  createBlock as createBlockFromRegistry,
+  type BlockContent,
+  type SerializedGutenbergBlock,
+} from '../block-templates/index.js';
 import {
   checkRateLimit,
   getRateLimitConfig,
@@ -2293,7 +2308,7 @@ INPUT: Structured object with:
 - title: Post title
 - intent:
   - project: "case_study" | "announcement" | "thought_leadership"
-  - post: "how_to" | "opinion" | "news" | "tutorial" | "listicle"
+  - post: "how_to" | "opinion" | "news" | "tutorial" | "listicle" | "thought_leadership"
   - page: "landing" | "about" | "contact" | "services" | "resources"
 - raw_text: Full notes/transcript
 - facts: { client_name, timeframe, role, problem, approach, outcomes[], metrics[] }
@@ -2342,6 +2357,8 @@ This tool does NOT write to WordPress. Use content_create_from_plan to execute.`
         type: z.enum(['image', 'video']),
         caption: z.string().optional(),
         notes: z.string().optional(),
+        width: z.number().optional().describe('Image width in pixels (for aspect ratio calculation)'),
+        height: z.number().optional().describe('Image height in pixels (for aspect ratio calculation)'),
       })).optional().describe('Media assets to include'),
     },
     async ({ post_type, title, intent, raw_text, facts, taxonomies, assets }) => {
@@ -2372,7 +2389,7 @@ This tool does NOT write to WordPress. Use content_create_from_plan to execute.`
 
         // Validate intent matches post_type
         const projectIntents = ['case_study', 'announcement', 'thought_leadership'];
-        const postIntents = ['how_to', 'opinion', 'news', 'tutorial', 'listicle'];
+        const postIntents = ['how_to', 'opinion', 'news', 'tutorial', 'listicle', 'thought_leadership'];
         const pageIntents = ['landing', 'about', 'contact', 'services', 'resources'];
 
         let intentValid = false;
@@ -2428,8 +2445,32 @@ This tool does NOT write to WordPress. Use content_create_from_plan to execute.`
           validation.confidence_notes.push('No metrics provided - outcomes section will not include numbers');
         }
 
-        // Generate block tree using appropriate template based on post_type
-        const blockTree = generateBlockTree(post_type, title, extractedFacts, assets || [], blockAllowlist, validation, intent);
+        // Fetch pattern data for content-driven block selection
+        let patternData: PatternData | null = getCachedPatternData(post_type);
+        if (!patternData) {
+          try {
+            const patternResponse = await wpClient.getContentPatterns(post_type);
+            patternData = parsePatternResponse(patternResponse);
+            cachePatternData(post_type, patternData);
+            validation.confidence_notes.push(`Loaded pattern data from ${patternData.postsAnalyzed} existing ${post_type} posts`);
+          } catch {
+            validation.confidence_notes.push('Could not fetch pattern data - using default block selection');
+          }
+        }
+
+        // Generate block tree using content-driven approach
+        // This analyzes content characteristics and uses pattern data to select and configure blocks
+        const blockTree = await generateContentDrivenBlockTree(
+          post_type,
+          title,
+          raw_text,
+          extractedFacts,
+          assets || [],
+          blockAllowlist,
+          validation,
+          intent,
+          patternData
+        );
 
         // Build ACF payload (try to validate against schema)
         const acfPayload = buildAcfPayload(extractedFacts, intent);
@@ -2553,6 +2594,8 @@ NOTE: Never creates with status "publish". Use content_set_status after review.`
         notes: z.string().optional(),
         alt_text: z.string().optional(),
         featured: z.boolean().optional(),
+        width: z.number().optional().describe('Image width in pixels'),
+        height: z.number().optional().describe('Image height in pixels'),
       })).optional().describe('Original assets array for media upload'),
       dry_run: z.boolean().optional().default(true).describe('Preview mode (default: true)'),
       status: z.enum(['draft', 'pending']).optional().default('draft').describe('Post status (default: draft)'),
@@ -2897,6 +2940,36 @@ function extractFactsFromText(
     extractedMetrics.push(metricMatch[0].trim());
   }
 
+  // Look for testimonial quotes (text in quotes with attribution)
+  let testimonialQuote: string | null = null;
+  let testimonialAttribution: string | null = null;
+
+  // Pattern: "Quote text" - Name, Title OR "Quote text" said Name
+  const quotePatterns = [
+    // "Quote" - Name, Title
+    /"([^"]{20,})"[\s\-–—]+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*(?:,\s*[^.]+)?)/,
+    // "Quote" said/says Name
+    /"([^"]{20,})"\s+(?:said|says)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)/,
+    // Name said "Quote"
+    /([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)\s+(?:said|says)[:\s]+"([^"]{20,})"/,
+  ];
+
+  for (const pattern of quotePatterns) {
+    const match = rawText.match(pattern);
+    if (match) {
+      // Handle different pattern orders
+      if (pattern.source.startsWith('([A-Z]')) {
+        // Name first pattern
+        testimonialAttribution = match[1].trim();
+        testimonialQuote = match[2].trim();
+      } else {
+        testimonialQuote = match[1].trim();
+        testimonialAttribution = match[2].trim();
+      }
+      break;
+    }
+  }
+
   // Determine confidence based on how much was extracted vs provided
   let confidence: 'high' | 'medium' | 'low' = 'low';
   const hasProvidedFacts = providedFacts && (
@@ -2918,6 +2991,8 @@ function extractFactsFromText(
     outcomes: providedFacts?.outcomes || extractedOutcomes.slice(0, 5),
     metrics: providedFacts?.metrics || extractedMetrics.slice(0, 5),
     extraction_confidence: confidence,
+    testimonial_quote: testimonialQuote,
+    testimonial_attribution: testimonialAttribution,
   };
 }
 
@@ -2970,33 +3045,11 @@ function generateProjectBlockTree(
     };
   };
 
-  // 1. Hero/Overview section - try ACF hero block first
-  const overviewParts: string[] = [];
-  if (facts.client_name) overviewParts.push(`Client: ${facts.client_name}`);
-  if (facts.timeframe) overviewParts.push(`Timeframe: ${facts.timeframe}`);
-  if (facts.role) overviewParts.push(`Role: ${facts.role}`);
-  const overviewText = overviewParts.length > 0
-    ? overviewParts.join('. ') + '.'
-    : 'Project overview to be added.';
+  // NOTE: Projects do NOT need a hero block - the theme's single-project template
+  // automatically renders a project header using post.title and post.preview (excerpt).
+  // We only generate content blocks here (challenge, approach, outcomes, CTA).
 
-  // Check if acf/hero is available
-  const heroBlock = selectPreferredBlock('hero', allowlist, validation);
-  if (heroBlock.isAcf && heroBlock.blockName === 'acf/hero') {
-    // Use ACF hero block with proper field data
-    blocks.push(createAcfBlock('acf/hero', {
-      hero_content: {
-        heading: title,
-        subheading: overviewText,
-      },
-      hero_media: null, // Will be populated with featured image
-    }, validation));
-  } else {
-    // Fallback to core blocks
-    blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Overview</h2>'));
-    blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(overviewText)}</p>`));
-  }
-
-  // 2. Problem/Challenge section
+  // 1. Problem/Challenge section
   blocks.push(createBlock('core/heading', { level: 2 }, '<h2>The Challenge</h2>'));
   if (facts.problem) {
     blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(facts.problem)}</p>`));
@@ -3004,7 +3057,7 @@ function generateProjectBlockTree(
     blocks.push(createBlock('core/paragraph', {}, '<p>[Challenge description to be added]</p>'));
   }
 
-  // 3. Approach section
+  // 2. Approach section
   blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Our Approach</h2>'));
   if (facts.approach) {
     blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(facts.approach)}</p>`));
@@ -3012,18 +3065,27 @@ function generateProjectBlockTree(
     blocks.push(createBlock('core/paragraph', {}, '<p>[Approach description to be added]</p>'));
   }
 
-  // 4. Outcomes section
+  // 3. Outcomes section
   blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Results & Outcomes</h2>'));
   if (facts.outcomes.length > 0) {
-    const listItems: SerializedBlock[] = facts.outcomes.map(outcome =>
-      createBlock('core/list-item', {}, `<li>${escapeHtml(outcome)}</li>`)
-    );
-    // Add metrics if available
+    // Deduplicate: combine outcomes and metrics, removing duplicates
+    const allItems = [...facts.outcomes];
     if (facts.metrics.length > 0) {
       for (const metric of facts.metrics) {
-        listItems.push(createBlock('core/list-item', {}, `<li>${escapeHtml(metric)}</li>`));
+        // Only add metric if it's not already in outcomes (case-insensitive substring check)
+        const metricLower = metric.toLowerCase();
+        const isDuplicate = allItems.some(item =>
+          item.toLowerCase().includes(metricLower) || metricLower.includes(item.toLowerCase())
+        );
+        if (!isDuplicate) {
+          allItems.push(metric);
+        }
       }
     }
+
+    const listItems: SerializedBlock[] = allItems.map(item =>
+      createBlock('core/list-item', {}, `<li>${escapeHtml(item)}</li>`)
+    );
     const listHtml = '<ul>' + listItems.map(li => li.innerHTML).join('') + '</ul>';
     blocks.push(createBlock('core/list', { ordered: false }, listHtml, listItems));
   } else {
@@ -3032,7 +3094,7 @@ function generateProjectBlockTree(
     validation.confidence_notes.push('No outcomes provided - added placeholder block');
   }
 
-  // 5. Artifacts section (if assets exist) - try ACF image-grid or slideshow first
+  // 4. Artifacts section (if assets exist) - try ACF image-grid or slideshow first
   if (assets.length > 0) {
     const imageAssets = assets.filter(a => a.type === 'image');
     const mediaBlock = selectPreferredBlock('artifacts', allowlist, validation);
@@ -3090,17 +3152,37 @@ function generateProjectBlockTree(
     }
   }
 
-  // 6. Capabilities/CTA section - try ACF CTA block first
+  // 5. Testimonial section (if quote detected in content)
+  if (facts.testimonial_quote) {
+    // Try acf/testimonial first, but fall back to core/quote for inline quotes
+    // Note: acf/testimonial requires post IDs, so for extracted quotes we use core/quote
+    const attribution = facts.testimonial_attribution
+      ? `<cite>${escapeHtml(facts.testimonial_attribution)}</cite>`
+      : '';
+    const quoteHtml = `<blockquote class="wp-block-quote"><p>${escapeHtml(facts.testimonial_quote)}</p>${attribution}</blockquote>`;
+    blocks.push(createBlock('core/quote', {}, quoteHtml));
+    validation.confidence_notes.push('Testimonial quote detected and added');
+  }
+
+  // 6. Capabilities/CTA section - try ACF CTA block from registry first
   const ctaBlock = selectPreferredBlock('cta', allowlist, validation);
-  if (ctaBlock.isAcf && ctaBlock.blockName === 'acf/cta') {
-    blocks.push(createAcfBlock('acf/cta', {
-      cta_heading: 'Capabilities',
-      cta_content: {
-        text: 'Learn more about our capabilities and how we can help with your project.',
-      },
-      cta_media: null,
-      left_justified: false,
-    }, validation));
+  if (ctaBlock.isAcf && ctaBlock.blockName === 'acf/cta' && blockTemplateRegistry['acf/cta']) {
+    // Use Block Template Registry for ACF CTA block
+    const ctaFromRegistry = createAcfBlockFromRegistry('acf/cta', {
+      heading: 'Ready to Get Started?',
+      dek: '<p>Learn more about our capabilities and how we can help with your project.</p>',
+      'button.title': 'Get in Touch',
+      'button.url': '/contact/',
+      left_justified: '0',
+    }, validation);
+
+    if (ctaFromRegistry) {
+      blocks.push(ctaFromRegistry);
+    } else {
+      // Fallback to core blocks if registry creation failed
+      blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Capabilities</h2>'));
+      blocks.push(createBlock('core/paragraph', {}, '<p>Learn more about our capabilities and how we can help with your project.</p>'));
+    }
   } else {
     // Fallback to core blocks
     blocks.push(createBlock('core/heading', { level: 2 }, '<h2>Capabilities</h2>'));
@@ -3303,18 +3385,26 @@ function generatePageBlockTree(
     blocks.push(createBlock('core/quote', {}, `<blockquote class="wp-block-quote"><p>${escapeHtml(facts.metrics[0])}</p></blockquote>`));
   }
 
-  // 6. CTA section - try ACF CTA block first
+  // 5. CTA section - try ACF CTA block from registry first
   const pageCtaBlock = selectPreferredBlock('cta', allowlist, validation);
 
-  if (pageCtaBlock.isAcf && pageCtaBlock.blockName === 'acf/cta') {
-    blocks.push(createAcfBlock('acf/cta', {
-      cta_heading: headings.cta,
-      cta_content: {
-        text: 'Ready to get started? Contact us today to learn more.',
-      },
-      cta_media: null,
-      left_justified: false,
-    }, validation));
+  if (pageCtaBlock.isAcf && pageCtaBlock.blockName === 'acf/cta' && blockTemplateRegistry['acf/cta']) {
+    // Use Block Template Registry for ACF CTA block
+    const pageCtaFromRegistry = createAcfBlockFromRegistry('acf/cta', {
+      heading: headings.cta,
+      dek: '<p>Ready to get started? Contact us today to learn more.</p>',
+      'button.title': 'Contact Us',
+      'button.url': '/contact/',
+      left_justified: '0',
+    }, validation);
+
+    if (pageCtaFromRegistry) {
+      blocks.push(pageCtaFromRegistry);
+    } else {
+      // Fallback to core blocks if registry creation failed
+      blocks.push(createBlock('core/heading', { level: 2 }, `<h2>${escapeHtml(headings.cta)}</h2>`));
+      blocks.push(createBlock('core/paragraph', {}, '<p>Ready to get started? Contact us today to learn more.</p>'));
+    }
   } else {
     // Fallback to core blocks
     blocks.push(createBlock('core/heading', { level: 2 }, `<h2>${escapeHtml(headings.cta)}</h2>`));
@@ -3350,6 +3440,118 @@ function generateBlockTree(
         field: 'post_type',
       });
       return generateProjectBlockTree(title, facts, assets, allowlist, validation);
+  }
+}
+
+/**
+ * Generate block tree using content-driven approach
+ *
+ * This new function uses the content-driven planner which:
+ * 1. Analyzes content characteristics (text length, media dimensions, quotes, metrics)
+ * 2. Uses pattern data from existing posts to weight block selection
+ * 3. Configures block variations (sticky, layout, media options) based on content
+ *
+ * Falls back to template-based approach if content-driven planning fails.
+ */
+async function generateContentDrivenBlockTree(
+  postType: PlannerPostType,
+  title: string,
+  rawText: string,
+  facts: ExtractedFacts,
+  assets: PlannerAsset[],
+  allowlist: string[],
+  validation: PlanValidation,
+  intent: PlannerIntent,
+  patternData: PatternData | null
+): Promise<SerializedBlock[]> {
+  try {
+    // Convert PlannerAsset[] to the format expected by content analyzer
+    const analyzerAssets = assets.map(asset => ({
+      source: asset.source,
+      source_value: asset.source_value,
+      type: asset.type,
+      caption: asset.caption,
+      alt_text: asset.notes, // Use notes as alt text hint
+      featured: asset.featured,
+      width: asset.width,
+      height: asset.height,
+    }));
+
+    // Create content-driven plan
+    const plan = await createContentDrivenPlan({
+      rawText,
+      assets: analyzerAssets,
+      postType,
+      intent,
+      allowlist,
+      patternData,
+    });
+
+    // Log analysis summary for debugging
+    validation.confidence_notes.push(`Content analysis: ${plan.blocks.length} blocks selected`);
+    validation.confidence_notes.push(`Pattern alignment: ${(plan.patternAlignment * 100).toFixed(0)}%`);
+    validation.confidence_notes.push(`Confidence score: ${(plan.confidenceScore * 100).toFixed(0)}%`);
+
+    // Add plan warnings and suggestions to validation
+    for (const warning of plan.warnings) {
+      validation.warnings.push({
+        code: 'CONTENT_DRIVEN_WARNING',
+        message: warning,
+        field: 'content_analysis',
+      });
+    }
+
+    for (const suggestion of plan.suggestions) {
+      validation.confidence_notes.push(suggestion);
+    }
+
+    // Convert configured blocks to serialized format
+    const serializedBlocks: SerializedBlock[] = [];
+
+    for (const block of plan.blocks) {
+      // Handle core blocks (with innerHTML)
+      if (block.blockName.startsWith('core/')) {
+        serializedBlocks.push({
+          blockName: block.blockName,
+          attrs: block.content.attrs as Record<string, unknown> || {},
+          innerHTML: (block.content.innerHTML as string) || '',
+        });
+      } else {
+        // Handle ACF blocks - merge content and variations
+        const attrs: Record<string, unknown> = {};
+
+        // Add data attribute for ACF blocks
+        attrs['data'] = {
+          ...block.content,
+          ...block.variations,
+        };
+
+        // Add mode and name
+        attrs['mode'] = 'preview';
+        attrs['name'] = block.blockName.replace('acf/', '');
+
+        serializedBlocks.push({
+          blockName: block.blockName,
+          attrs,
+          innerHTML: '',
+        });
+      }
+    }
+
+    validation.confidence_notes.push('Used content-driven block selection');
+    return serializedBlocks;
+
+  } catch (error) {
+    // Log error and fall back to template-based approach
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    validation.warnings.push({
+      code: 'CONTENT_DRIVEN_FALLBACK',
+      message: `Content-driven planning failed: ${errorMessage}. Using template-based approach.`,
+      field: 'block_tree',
+    });
+
+    // Fall back to template-based generation
+    return generateBlockTree(postType, title, facts, assets, allowlist, validation, intent);
   }
 }
 
@@ -3828,6 +4030,55 @@ function createAcfBlock(
     innerBlocks: [],
     innerHTML: '', // ACF blocks render server-side
     innerContent: [''],
+  };
+}
+
+/**
+ * Create an ACF block using the Block Template Registry.
+ *
+ * This function uses pre-extracted templates from working WordPress pages,
+ * which contain the correct ACF field key references (including clone prefixes).
+ *
+ * @param blockName - The ACF block name (e.g., "acf/hero", "acf/cta")
+ * @param content - Object mapping content slot paths to values
+ * @param validation - Validation object for collecting warnings
+ * @returns SerializedBlock ready for WordPress
+ */
+function createAcfBlockFromRegistry(
+  blockName: string,
+  content: BlockContent,
+  validation: PlanValidation
+): SerializedBlock | null {
+  // Check if template exists in registry
+  if (!blockTemplateRegistry[blockName]) {
+    validation.warnings.push({
+      code: 'TEMPLATE_NOT_FOUND',
+      message: `No template found for ${blockName} in block registry`,
+      field: 'block_tree',
+      suggestion: `Available templates: ${Object.keys(blockTemplateRegistry).join(', ')}`,
+    });
+    return null;
+  }
+
+  // Create block from registry template
+  const gutenbergBlock = createBlockFromRegistry(blockName, content);
+
+  if (!gutenbergBlock) {
+    validation.warnings.push({
+      code: 'BLOCK_CREATION_FAILED',
+      message: `Failed to create ${blockName} from registry template`,
+      field: 'block_tree',
+    });
+    return null;
+  }
+
+  // Convert SerializedGutenbergBlock to SerializedBlock format
+  return {
+    blockName: gutenbergBlock.blockName,
+    attrs: gutenbergBlock.attrs,
+    innerBlocks: gutenbergBlock.innerBlocks as SerializedBlock[],
+    innerHTML: gutenbergBlock.innerHTML,
+    innerContent: gutenbergBlock.innerContent,
   };
 }
 
