@@ -26,6 +26,34 @@ This MCP server enables Claude and other AI assistants to:
 - **Manage taxonomies** with smart term matching
 - **Set SEO metadata** via Yoast integration
 
+---
+
+## Team Setup
+
+This section is for Southleft team members who want to use the deployed MCP server.
+
+### Claude Chat (Web)
+
+1. Go to **Settings** → **Connectors** in Claude.ai
+2. Click **Add custom connector**
+3. Enter the following:
+   - **Name**: `Southleft MCP` (or any name you prefer)
+   - **URL**: `https://sl-mcp.southleft.com/mcp`
+4. Click **Add**
+5. When you first use the connector, you'll be prompted to authenticate with your WordPress credentials
+
+### Claude Code (CLI)
+
+Run this command in your terminal:
+
+```bash
+claude mcp add southleft-mcp --transport http https://sl-mcp.southleft.com/mcp
+```
+
+The MCP will be available in all your Claude Code sessions. You'll authenticate with WordPress credentials on first use.
+
+---
+
 ## Quick Start
 
 ### Prerequisites
@@ -77,9 +105,11 @@ wrangler secret put SESSION_SECRET
 npm run deploy
 ```
 
-### Connecting from Claude Desktop
+### Connecting to Your Custom Deployment
 
-1. In Claude Desktop settings, add a new MCP connector
+If you've deployed your own instance:
+
+1. In Claude Desktop or Claude.ai, add a new MCP connector
 2. Set the URL to `https://your-worker.workers.dev/mcp`
 3. The OAuth flow will authenticate you with your WordPress credentials
 
