@@ -654,7 +654,8 @@ export const ACF_BLOCK_FIELD_MAPPINGS: Record<string, ACFBlockFieldMapping> = {
   'acf/text': {
     blockName: 'acf/text',
     fields: [
-      { name: 'text_content', key: 'field_text_content', type: 'wysiwyg' },
+      { name: 'heading', key: 'field_64fa0865080a2', type: 'text' },
+      { name: 'text', key: 'field_64fa0878080a3', type: 'wysiwyg' },
     ],
   },
   'acf/split-media-content': {
@@ -705,8 +706,9 @@ export const ACF_BLOCK_FIELD_MAPPINGS: Record<string, ACFBlockFieldMapping> = {
   'acf/image-grid': {
     blockName: 'acf/image-grid',
     fields: [
-      { name: 'image_grid_heading', key: 'field_image_grid_heading', type: 'text' },
-      { name: 'image_grid_items', key: 'field_image_grid_items', type: 'repeater' },
+      { name: 'heading', key: 'field_64e645c08ced7', type: 'text' },
+      { name: 'dek', key: 'field_64e645e46bdda', type: 'wysiwyg' },
+      { name: 'images', key: 'field_64e645c08cf21', type: 'gallery' },
     ],
   },
 };

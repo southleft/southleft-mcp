@@ -1467,9 +1467,15 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
         }
 
         // Actually create the post
+        // Enrich ACF blocks in content with field key references from registry
+        // This ensures ACF blocks render correctly by injecting _fieldName keys
+        const enrichedContent = postData.content
+          ? enrichAcfBlocksInContent(postData.content)
+          : postData.content;
+
         const post = await wpClient.createPost(postTypeName, {
           title: postData.title,
-          content: postData.content,
+          content: enrichedContent,
           excerpt: postData.excerpt,
           status: postData.status || 'draft',
           slug: postData.slug,
@@ -1564,11 +1570,17 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
           status: currentPost.status,
         };
 
+        // Enrich ACF blocks in content with field key references from registry
+        // This ensures ACF blocks render correctly by injecting _fieldName keys
+        const enrichedContent = updateData.content
+          ? enrichAcfBlocksInContent(updateData.content)
+          : updateData.content;
+
         // Update post (without ACF - we'll handle that separately via custom endpoint)
         const post = await wpClient.updatePost(postTypeName, {
           id,
           title: updateData.title,
-          content: updateData.content,
+          content: enrichedContent,
           excerpt: updateData.excerpt,
           status: updateData.status as 'draft' | 'publish' | 'pending' | 'private' | 'future',
           slug: updateData.slug,
@@ -2310,6 +2322,816 @@ Use this BEFORE content_plan to understand existing content patterns for a post 
     }
   );
 
+  server.tool(
+    'media_set_acf_field',
+    'Set a media library item as the value for an ACF image field on a post. This is useful for setting ACF image fields like hero_image, devices_desktop, etc. after uploading media.',
+    {
+      post_id: z.number().describe('The post ID to update'),
+      post_type: z.string().optional().default('project').describe('Post type (default: "project")'),
+      field_name: z.string().describe('ACF field name (e.g., "hero_image", "devices_desktop")'),
+      media_id: z.number().describe('WordPress media library ID to set'),
+      dry_run: z.boolean().optional().describe('If true (default), validates without updating'),
+    },
+    async ({ post_id, post_type = 'project', field_name, media_id, dry_run = true }) => {
+      try {
+        const wpClient = createWPClient();
+
+        // Validate the media ID exists
+        let mediaItem;
+        try {
+          mediaItem = await wpClient.getMedia(media_id);
+        } catch {
+          return {
+            content: [{ type: 'text', text: `Error: Media ID ${media_id} not found in WordPress media library` }],
+            isError: true,
+          };
+        }
+
+        // Validate the post exists
+        let currentPost;
+        try {
+          currentPost = await wpClient.getPost(post_type, post_id);
+        } catch {
+          return {
+            content: [{ type: 'text', text: `Error: Post ID ${post_id} not found for post type "${post_type}"` }],
+            isError: true,
+          };
+        }
+
+        // Get current ACF field value if available
+        const currentAcfValue = currentPost.acf?.[field_name];
+
+        if (dry_run) {
+          const validation = {
+            dry_run: true,
+            action: 'set_acf_image_field',
+            post_id,
+            post_type,
+            field_name,
+            media_id,
+            media_url: mediaItem.source_url,
+            media_title: typeof mediaItem.title === 'object' ? mediaItem.title.rendered : mediaItem.title,
+            current_value: currentAcfValue ?? null,
+            new_value: media_id,
+            message: 'Dry run complete. Set dry_run=false to actually update the ACF field.',
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(validation, null, 2) }] };
+        }
+
+        // Update the ACF field using the custom endpoint
+        const acfResult = await wpClient.updateACFFields(post_id, { [field_name]: media_id });
+
+        // Audit log: ACF field update
+        await logAudit('post_update', 'post', {
+          resourceId: post_id,
+          resourceTitle: typeof currentPost.title === 'object' ? currentPost.title.rendered : String(currentPost.title),
+          beforeState: { [field_name]: currentAcfValue },
+          afterState: { [field_name]: media_id },
+          metadata: { acf_field: field_name, media_id, media_url: mediaItem.source_url },
+        });
+
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              success: true,
+              post_id,
+              post_type,
+              field_name,
+              media_id,
+              media_url: mediaItem.source_url,
+              acf_update: acfResult,
+            }, null, 2),
+          }],
+        };
+      } catch (error) {
+        // Audit log: failed ACF update
+        await logAudit('post_update', 'post', {
+          resourceId: post_id,
+          success: false,
+          errorMessage: error instanceof Error ? error.message : 'Unknown error',
+          metadata: { acf_field: field_name, media_id },
+        });
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // ============================================
+  // CASE STUDY SCAFFOLD TOOL
+  // ============================================
+
+  server.tool(
+    'case_study_scaffold',
+    `Scaffold a COMPLETE case study (project) with ALL required fields, ACF metadata, media, and taxonomy.
+
+Creates a publication-ready WordPress project post following Southleft case study patterns.
+
+REQUIRED FIELDS (tool will validate):
+- title: Case study subtitle (combined with client_name for full title)
+- client_name: Client/company name
+- summary: 1-2 paragraphs for hero and excerpt
+- featured_image_url: Hero image for cards and social sharing
+- desktop_image_url: Desktop device mockup for project detail
+- mobile_image_url: Mobile device mockup for project detail
+- client_url: Client website URL (for linking in project detail)
+- roles: Array of 2-4 role objects with heading and items
+- capabilities: Array of capability slugs (e.g., ['front-end-development', 'wordpress'])
+
+STRUCTURE CREATED:
+- Hero block with kicker (client), heading (title), description (summary)
+- Split-media-content blocks for challenge, solution, results
+- Optional testimonial block
+- CTA block at the end
+- ACF fields: desktop, mobile, client (with link), roles repeater
+- Taxonomy: capability terms assigned
+- Excerpt: Auto-generated from summary
+- Featured image: Set for social sharing
+
+INPUT SCHEMA:
+- title: Project subtitle (required) - Combined as "{client_name}: {title}"
+- client_name: Client name (required)
+- summary: Brief project summary (required)
+- featured_image_url: URL for featured image (required)
+- desktop_image_url: URL for desktop device mockup (required)
+- mobile_image_url: URL for mobile device mockup (required)
+- client_url: Client website URL (required)
+- roles: Array of { heading, items[] } (required, 2-4 roles)
+- capabilities: Array of capability slugs (required)
+- challenge: The challenge/problem (optional)
+- solution: The solution implemented (optional)
+- results: Results/outcomes (optional)
+- content_images: Array of image URLs for blocks (optional)
+- industry: Industry/vertical (optional)
+- project_type: Type of project (optional)
+- technologies: Technologies/platforms used (optional)
+- testimonial: { quote, author, title } (optional)
+- cta: { heading, button_text, button_url } (optional)
+- dry_run: Preview without creating (default: true)
+
+OUTPUT (dry_run=true):
+- scaffold_preview: Complete structure that would be created
+- validation: Errors for missing required fields
+
+OUTPUT (dry_run=false):
+- success: boolean
+- post_id: Created project ID with ALL fields populated
+- wp_admin_edit_url: Link to edit in WP admin`,
+    {
+      title: z.string().describe('Case study subtitle (will be combined as "{client_name}: {title}")'),
+      client_name: z.string().describe('Client/company name'),
+      summary: z.string().describe('Brief project summary (1-2 paragraphs) - used for hero and excerpt'),
+      // REQUIRED MEDIA
+      featured_image_url: z.string().describe('URL for featured image (required for cards/social sharing)'),
+      desktop_image_url: z.string().describe('URL for desktop device mockup (required for project detail)'),
+      mobile_image_url: z.string().describe('URL for mobile device mockup (required for project detail)'),
+      // REQUIRED METADATA
+      client_url: z.string().describe('Client website URL (required for project detail link)'),
+      roles: z.array(z.object({
+        heading: z.string().describe('Role category (e.g., "Development", "Design", "Strategy")'),
+        items: z.array(z.string()).describe('List of specific responsibilities'),
+      })).min(2).max(4).describe('Roles and responsibilities (2-4 required)'),
+      capabilities: z.array(z.string()).min(1).describe('Capability slugs (e.g., ["front-end-development", "wordpress"])'),
+      // OPTIONAL CONTENT
+      challenge: z.string().optional().describe('The challenge or problem'),
+      solution: z.string().optional().describe('The solution implemented'),
+      results: z.string().optional().describe('Results/outcomes'),
+      content_images: z.array(z.string()).optional().describe('Additional image URLs for content blocks'),
+      // OPTIONAL METADATA
+      industry: z.string().optional().describe('Industry/vertical'),
+      project_type: z.string().optional().describe('Type of project (website, app, branding, etc.)'),
+      technologies: z.array(z.string()).optional().describe('Technologies/platforms used'),
+      testimonial: z.object({
+        quote: z.string(),
+        author: z.string(),
+        title: z.string().optional(),
+      }).optional().describe('Client testimonial'),
+      cta: z.object({
+        heading: z.string(),
+        button_text: z.string(),
+        button_url: z.string(),
+      }).optional().describe('Call to action configuration'),
+      dry_run: z.boolean().optional().default(true).describe('Preview the scaffold without creating'),
+    },
+    async ({
+      title,
+      client_name,
+      summary,
+      featured_image_url,
+      desktop_image_url,
+      mobile_image_url,
+      client_url,
+      roles,
+      capabilities,
+      challenge,
+      solution,
+      results,
+      content_images,
+      industry,
+      project_type,
+      technologies,
+      testimonial,
+      cta,
+      dry_run,
+    }) => {
+      try {
+        const wpClient = createWPClient();
+        const wpSiteUrl = wpClient.getSiteUrl();
+
+        // Build the block tree
+        const blocks: SerializedBlock[] = [];
+        const mediaOperations: Array<{
+          url: string;
+          operation: 'upload';
+          target_block: string;
+          index: number;
+        }> = [];
+
+        // Track layout alternation
+        let layoutSide: 'media_left' | 'media_right' = 'media_right';
+        const alternateLayout = () => {
+          layoutSide = layoutSide === 'media_left' ? 'media_right' : 'media_left';
+          return layoutSide;
+        };
+
+        // Helper to categorize aspect ratio from dimensions
+        const categorizeAspectRatio = (width: number, height: number): string => {
+          const ratio = width / height;
+          if (ratio >= 0.9) return 'wide_or_square'; // Standard, wide, square
+          if (ratio >= 0.7) return 'portrait'; // 3:4
+          return 'tall'; // 9:16 or taller - should use sticky
+        };
+
+        // Helper to check if image should use sticky layout
+        const shouldUseSticky = async (url: string): Promise<boolean> => {
+          // For dry run, we cannot fetch image dimensions, so default to false
+          // In actual execution, we would fetch and analyze
+          if (dry_run) return false;
+
+          try {
+            const response = await fetch(url, { method: 'HEAD' });
+            // We cannot reliably get dimensions from HEAD request
+            // So we'll return false by default and let manual adjustment happen
+            return false;
+          } catch {
+            return false;
+          }
+        };
+
+        // Create validation object
+        const validation: PlanValidation = {
+          is_valid: true,
+          errors: [],
+          warnings: [],
+          missing_required: [],
+          confidence_notes: [],
+        };
+
+        // Helper to create a core block
+        const createBlock = (
+          blockName: string,
+          attrs: Record<string, unknown>,
+          innerHTML: string,
+          innerBlocks: SerializedBlock[] = []
+        ): SerializedBlock => {
+          return {
+            blockName,
+            attrs,
+            innerBlocks,
+            innerHTML,
+            innerContent: innerHTML ? [innerHTML] : [''],
+          };
+        };
+
+        // 1. HERO BLOCK
+        if (blockTemplateRegistry['acf/hero']) {
+          const heroBlock = createAcfBlockFromRegistry('acf/hero', {
+            kicker: client_name,
+            heading: title,
+            dek: `<p>${escapeHtml(summary)}</p>`,
+            'button.title': 'View Project',
+            'button.url': '#project-details',
+          }, validation);
+
+          if (heroBlock) {
+            blocks.push(heroBlock);
+          }
+        } else {
+          // Fallback to core blocks
+          blocks.push(createBlock('core/heading', { level: 1 }, `<h1>${escapeHtml(title)}</h1>`));
+          blocks.push(createBlock('core/paragraph', { className: 'has-large-font-size' }, `<p class="has-large-font-size">${escapeHtml(summary)}</p>`));
+        }
+
+        // 2. CHALLENGE SECTION (if provided)
+        if (challenge) {
+          const layout = alternateLayout();
+          const mediaIndex = mediaOperations.length;
+          const hasMedia = content_images && content_images.length > mediaIndex;
+
+          if (blockTemplateRegistry['acf/split-media-content']) {
+            const splitBlock = createAcfBlockFromRegistry('acf/split-media-content', {
+              split_media_content_groups_0_split_media_content_kicker: 'The Challenge',
+              split_media_content_groups_0_split_media_content_content_editor: `<h2>The Challenge</h2>\n<p>${escapeHtml(challenge)}</p>`,
+              split_media_content_layout: layout,
+              split_media_content_sticky: '0', // Will be updated based on image dimensions
+              'split_media_content_groups_0_split_media_content_button.title': '',
+              'split_media_content_groups_0_split_media_content_button.url': '',
+            }, validation);
+
+            if (splitBlock) {
+              blocks.push(splitBlock);
+              if (hasMedia) {
+                mediaOperations.push({
+                  url: content_images![mediaIndex],
+                  operation: 'upload',
+                  target_block: 'acf/split-media-content',
+                  index: blocks.length - 1,
+                });
+              }
+            }
+          } else {
+            blocks.push(createBlock('core/heading', { level: 2 }, `<h2>The Challenge</h2>`));
+            blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(challenge)}</p>`));
+          }
+        }
+
+        // 3. SOLUTION SECTION (if provided)
+        if (solution) {
+          const layout = alternateLayout();
+          const mediaIndex = mediaOperations.length;
+          const hasMedia = content_images && content_images.length > mediaIndex;
+
+          if (blockTemplateRegistry['acf/split-media-content']) {
+            const splitBlock = createAcfBlockFromRegistry('acf/split-media-content', {
+              split_media_content_groups_0_split_media_content_kicker: 'Our Approach',
+              split_media_content_groups_0_split_media_content_content_editor: `<h2>The Solution</h2>\n<p>${escapeHtml(solution)}</p>`,
+              split_media_content_layout: layout,
+              split_media_content_sticky: '0',
+              'split_media_content_groups_0_split_media_content_button.title': '',
+              'split_media_content_groups_0_split_media_content_button.url': '',
+            }, validation);
+
+            if (splitBlock) {
+              blocks.push(splitBlock);
+              if (hasMedia) {
+                mediaOperations.push({
+                  url: content_images![mediaIndex],
+                  operation: 'upload',
+                  target_block: 'acf/split-media-content',
+                  index: blocks.length - 1,
+                });
+              }
+            }
+          } else {
+            blocks.push(createBlock('core/heading', { level: 2 }, `<h2>The Solution</h2>`));
+            blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(solution)}</p>`));
+          }
+        }
+
+        // 4. RESULTS SECTION (if provided)
+        if (results) {
+          const layout = alternateLayout();
+          const mediaIndex = mediaOperations.length;
+          const hasMedia = content_images && content_images.length > mediaIndex;
+
+          if (blockTemplateRegistry['acf/split-media-content']) {
+            const splitBlock = createAcfBlockFromRegistry('acf/split-media-content', {
+              split_media_content_groups_0_split_media_content_kicker: 'Results',
+              split_media_content_groups_0_split_media_content_content_editor: `<h2>The Results</h2>\n<p>${escapeHtml(results)}</p>`,
+              split_media_content_layout: layout,
+              split_media_content_sticky: '0',
+              'split_media_content_groups_0_split_media_content_button.title': '',
+              'split_media_content_groups_0_split_media_content_button.url': '',
+            }, validation);
+
+            if (splitBlock) {
+              blocks.push(splitBlock);
+              if (hasMedia) {
+                mediaOperations.push({
+                  url: content_images![mediaIndex],
+                  operation: 'upload',
+                  target_block: 'acf/split-media-content',
+                  index: blocks.length - 1,
+                });
+              }
+            }
+          } else {
+            blocks.push(createBlock('core/heading', { level: 2 }, `<h2>The Results</h2>`));
+            blocks.push(createBlock('core/paragraph', {}, `<p>${escapeHtml(results)}</p>`));
+          }
+        }
+
+        // 5. ADDITIONAL MEDIA BLOCKS (for remaining images)
+        if (content_images && content_images.length > mediaOperations.length) {
+          const remainingMedia = content_images.slice(mediaOperations.length);
+
+          if (remainingMedia.length === 1 && blockTemplateRegistry['acf/split-media-content']) {
+            // Single remaining image - use split-media-content
+            const layout = alternateLayout();
+            const splitBlock = createAcfBlockFromRegistry('acf/split-media-content', {
+              split_media_content_groups_0_split_media_content_kicker: 'Project Showcase',
+              split_media_content_groups_0_split_media_content_content_editor: `<h2>Project Details</h2>\n<p>A closer look at the implementation and design decisions.</p>`,
+              split_media_content_layout: layout,
+              split_media_content_sticky: '0',
+              'split_media_content_groups_0_split_media_content_button.title': '',
+              'split_media_content_groups_0_split_media_content_button.url': '',
+            }, validation);
+
+            if (splitBlock) {
+              blocks.push(splitBlock);
+              mediaOperations.push({
+                url: remainingMedia[0],
+                operation: 'upload',
+                target_block: 'acf/split-media-content',
+                index: blocks.length - 1,
+              });
+            }
+          } else if (remainingMedia.length > 1) {
+            // Multiple remaining images - use slideshow or image-grid
+            if (blockTemplateRegistry['acf/slideshow']) {
+              const slideshowBlock = createAcfBlockFromRegistry('acf/slideshow', {
+                heading: 'Project Gallery',
+              }, validation);
+
+              if (slideshowBlock) {
+                blocks.push(slideshowBlock);
+                remainingMedia.forEach((url, idx) => {
+                  mediaOperations.push({
+                    url,
+                    operation: 'upload',
+                    target_block: 'acf/slideshow',
+                    index: blocks.length - 1,
+                  });
+                });
+              }
+            } else if (blockTemplateRegistry['acf/image-grid']) {
+              const gridBlock = createAcfBlockFromRegistry('acf/image-grid', {
+                heading: 'Project Gallery',
+              }, validation);
+
+              if (gridBlock) {
+                blocks.push(gridBlock);
+                remainingMedia.forEach((url, idx) => {
+                  mediaOperations.push({
+                    url,
+                    operation: 'upload',
+                    target_block: 'acf/image-grid',
+                    index: blocks.length - 1,
+                  });
+                });
+              }
+            }
+          }
+        }
+
+        // 6. TESTIMONIAL (if provided)
+        if (testimonial && blockTemplateRegistry['acf/testimonial']) {
+          // Note: Testimonials in WP are typically separate posts, not inline
+          // For now, we'll add a text block with the quote
+          if (blockTemplateRegistry['acf/text']) {
+            const testimonialBlock = createAcfBlockFromRegistry('acf/text', {
+              heading: 'What They Said',
+              text: `<blockquote><p>"${escapeHtml(testimonial.quote)}"</p><cite>— ${escapeHtml(testimonial.author)}${testimonial.title ? `, ${escapeHtml(testimonial.title)}` : ''}</cite></blockquote>`,
+            }, validation);
+
+            if (testimonialBlock) {
+              blocks.push(testimonialBlock);
+            }
+          } else {
+            blocks.push(createBlock('core/quote', {}, `<blockquote class="wp-block-quote"><p>${escapeHtml(testimonial.quote)}</p><cite>${escapeHtml(testimonial.author)}${testimonial.title ? `, ${escapeHtml(testimonial.title)}` : ''}</cite></blockquote>`));
+          }
+        }
+
+        // 7. CTA BLOCK
+        const ctaConfig = cta || {
+          heading: 'Ready to Start Your Project?',
+          button_text: 'Get in Touch',
+          button_url: '/contact/',
+        };
+
+        if (blockTemplateRegistry['acf/cta']) {
+          const ctaBlock = createAcfBlockFromRegistry('acf/cta', {
+            heading: ctaConfig.heading,
+            dek: '<p>Let us help bring your vision to life.</p>',
+            'button.title': ctaConfig.button_text,
+            'button.url': ctaConfig.button_url,
+            left_justified: '0',
+          }, validation);
+
+          if (ctaBlock) {
+            blocks.push(ctaBlock);
+          }
+        } else {
+          blocks.push(createBlock('core/heading', { level: 2 }, `<h2>${escapeHtml(ctaConfig.heading)}</h2>`));
+          blocks.push(createBlock('core/buttons', {}, `<!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="${escapeHtml(ctaConfig.button_url)}">${escapeHtml(ctaConfig.button_text)}</a></div><!-- /wp:button -->`));
+        }
+
+        // ============================================
+        // FORMAT TITLE AND EXCERPT
+        // ============================================
+
+        // Full title format: "{client_name}: {title}"
+        const fullTitle = `${client_name}: ${title}`;
+
+        // Generate excerpt from first 1-2 sentences of summary
+        const excerptText = summary.split(/[.!?]/).slice(0, 2).join('. ').trim() + '.';
+
+        // Generate slug from full title
+        const slug = slugify(fullTitle);
+
+        // ============================================
+        // BUILD ACF PAYLOAD (project_detail fields)
+        // ============================================
+
+        // Format client field with link
+        const clientHtml = `<p><a href="${escapeHtml(client_url)}" target="_blank">${escapeHtml(client_name)}</a></p>`;
+
+        // Format roles repeater data
+        // ACF repeater format: roles_0_role_heading, roles_0_role_items, roles = count
+        const rolesAcfData: Record<string, unknown> = {
+          roles: roles.length,
+        };
+        roles.forEach((role, idx) => {
+          rolesAcfData[`roles_${idx}_role_heading`] = role.heading;
+          // Plain text items without bullet points - each item on its own line
+          rolesAcfData[`roles_${idx}_role_items`] = role.items.map(item => escapeHtml(item)).join('\n');
+        });
+
+        // Build complete ACF payload
+        const acfPayload: Record<string, unknown> = {
+          project_theme: 'dark',
+          client: clientHtml,
+          ...rolesAcfData,
+          // desktop and mobile will be set after media upload
+        };
+
+        // Serialize blocks to Gutenberg HTML
+        const gutenbergHtml = serializeBlockTree(blocks);
+
+        // ============================================
+        // DRY RUN PREVIEW
+        // ============================================
+
+        if (dry_run) {
+          const preview = {
+            scaffold_preview: {
+              post_type: 'project',
+              title: fullTitle,
+              slug,
+              excerpt: excerptText,
+              client_name,
+              client_url,
+              industry: industry || 'Not specified',
+              project_type: project_type || 'Not specified',
+              technologies: technologies || [],
+              capabilities,
+              roles: roles.map(r => ({ heading: r.heading, items_count: r.items.length })),
+              block_count: blocks.length,
+              blocks_summary: blocks.map((b, i) => ({
+                index: i,
+                type: b.blockName,
+                has_media: mediaOperations.some(m => m.index === i),
+              })),
+              acf_fields: {
+                ...acfPayload,
+                desktop: '(will be set from desktop_image_url)',
+                mobile: '(will be set from mobile_image_url)',
+              },
+              content_preview: gutenbergHtml.substring(0, 500) + (gutenbergHtml.length > 500 ? '...' : ''),
+            },
+            required_media: {
+              featured_image_url,
+              desktop_image_url,
+              mobile_image_url,
+            },
+            content_media: mediaOperations.map(m => ({
+              url: m.url,
+              operation: m.operation,
+              target_block: m.target_block,
+            })),
+            validation: {
+              warnings: validation.warnings,
+              notes: validation.confidence_notes,
+            },
+            message: 'Dry run complete. Set dry_run=false to create the case study.',
+          };
+
+          return { content: [{ type: 'text', text: JSON.stringify(preview, null, 2) }] };
+        }
+
+        // ============================================
+        // ACTUAL CREATION
+        // ============================================
+
+        // Helper function to upload an image
+        const uploadImage = async (url: string, purpose: string): Promise<number | null> => {
+          try {
+            const response = await fetch(url);
+            if (!response.ok) {
+              validation.warnings.push({
+                code: 'MEDIA_FETCH_FAILED',
+                message: `Failed to fetch ${purpose} from ${url}: ${response.statusText}`,
+                field: purpose,
+              });
+              return null;
+            }
+
+            const blob = await response.blob();
+            const arrayBuffer = await blob.arrayBuffer();
+            const urlPath = new URL(url).pathname;
+            const filename = urlPath.split('/').pop() || `${purpose}-${Date.now()}.jpg`;
+
+            const uploaded = await wpClient.uploadMedia({
+              file: arrayBuffer,
+              filename,
+              mime_type: blob.type || 'image/jpeg',
+              title: `${client_name} - ${purpose}`,
+              alt_text: `${client_name} ${purpose}`,
+            });
+
+            return uploaded.id;
+          } catch (error) {
+            validation.warnings.push({
+              code: 'MEDIA_UPLOAD_FAILED',
+              message: `Failed to upload ${purpose}: ${error instanceof Error ? error.message : 'Unknown error'}`,
+              field: purpose,
+            });
+            return null;
+          }
+        };
+
+        // Step 1: Upload required media
+        const featuredMediaId = await uploadImage(featured_image_url, 'featured_image');
+        const desktopMediaId = await uploadImage(desktop_image_url, 'desktop_image');
+        const mobileMediaId = await uploadImage(mobile_image_url, 'mobile_image');
+
+        // Step 2: Upload content images for blocks
+        const attachedMedia: Array<{ url: string; media_id: number; block_index: number }> = [];
+        for (const mediaOp of mediaOperations) {
+          const mediaId = await uploadImage(mediaOp.url, `content_image_${mediaOp.index}`);
+          if (mediaId) {
+            attachedMedia.push({
+              url: mediaOp.url,
+              media_id: mediaId,
+              block_index: mediaOp.index,
+            });
+          }
+        }
+
+        // Build auth header from session credentials
+        const authHeader = `Basic ${btoa(`${session?.wpUsername}:${session?.wpAppPassword}`)}`;
+
+        // Step 3: Look up capability term IDs
+        let capabilityTermIds: number[] = [];
+        try {
+          // Fetch all capability terms to map slugs to IDs
+          const capTermsResponse = await fetch(
+            `${wpSiteUrl}/wp-json/wp/v2/capability?per_page=100`,
+            {
+              headers: {
+                Authorization: authHeader,
+              },
+            }
+          );
+          if (capTermsResponse.ok) {
+            const capTerms = await capTermsResponse.json() as Array<{ id: number; slug: string }>;
+            capabilityTermIds = capabilities
+              .map(slug => capTerms.find(t => t.slug === slug)?.id)
+              .filter((id): id is number => id !== undefined);
+          }
+        } catch {
+          validation.warnings.push({
+            code: 'TAXONOMY_LOOKUP_FAILED',
+            message: 'Failed to look up capability terms',
+            field: 'capabilities',
+          });
+        }
+
+        // Step 4: Create the project post with all fields
+        const post = await wpClient.createPost('project', {
+          title: fullTitle,
+          content: gutenbergHtml,
+          excerpt: excerptText,
+          status: 'draft',
+          slug,
+          featured_media: featuredMediaId || undefined,
+          capability: capabilityTermIds.length > 0 ? capabilityTermIds : undefined,
+        });
+
+        // Step 5: Set ACF fields via custom endpoint
+        // Update ACF payload with media IDs
+        const finalAcfPayload: Record<string, unknown> = {
+          ...acfPayload,
+        };
+        if (desktopMediaId) {
+          finalAcfPayload.desktop = desktopMediaId;
+        }
+        if (mobileMediaId) {
+          finalAcfPayload.mobile = mobileMediaId;
+        }
+
+        // Use the custom ACF update endpoint
+        try {
+          const acfUpdateResponse = await fetch(
+            `${wpSiteUrl}/wp-json/southleft/v1/acf/update/${post.id}`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: authHeader,
+              },
+              body: JSON.stringify({ fields: finalAcfPayload }),
+            }
+          );
+          if (!acfUpdateResponse.ok) {
+            const errorText = await acfUpdateResponse.text();
+            validation.warnings.push({
+              code: 'ACF_UPDATE_FAILED',
+              message: `Failed to update ACF fields: ${acfUpdateResponse.statusText} - ${errorText}`,
+              field: 'acf',
+            });
+          }
+        } catch (error) {
+          validation.warnings.push({
+            code: 'ACF_UPDATE_FAILED',
+            message: `Failed to update ACF fields: ${error instanceof Error ? error.message : 'Unknown error'}`,
+            field: 'acf',
+          });
+        }
+
+        // Step 6: Attach content media to post
+        for (const am of attachedMedia) {
+          try {
+            await wpClient.attachMedia(am.media_id, post.id);
+          } catch {
+            // Ignore attachment errors
+          }
+        }
+
+        // Audit log
+        await logAudit('post_create', 'post', {
+          resourceId: post.id,
+          resourceTitle: fullTitle,
+          afterState: {
+            status: 'draft',
+            client_name,
+            block_count: blocks.length,
+            media_count: attachedMedia.length + 3, // +3 for featured, desktop, mobile
+            capabilities: capabilityTermIds,
+          },
+          metadata: { created_via: 'case_study_scaffold' },
+        });
+
+        const result = {
+          success: true,
+          post_id: post.id,
+          wp_admin_edit_url: `${wpSiteUrl}/wp-admin/post.php?post=${post.id}&action=edit`,
+          public_url: post.link,
+          title: fullTitle,
+          excerpt: excerptText,
+          media: {
+            featured_image_id: featuredMediaId,
+            desktop_image_id: desktopMediaId,
+            mobile_image_id: mobileMediaId,
+            content_images: attachedMedia.map(m => ({
+              url: m.url,
+              media_id: m.media_id,
+            })),
+          },
+          acf_fields_set: Object.keys(finalAcfPayload),
+          capability_terms: capabilityTermIds,
+          block_count: blocks.length,
+          validation_warnings: validation.warnings,
+          completeness: {
+            has_featured_image: !!featuredMediaId,
+            has_desktop_image: !!desktopMediaId,
+            has_mobile_image: !!mobileMediaId,
+            has_excerpt: true,
+            has_client_link: true,
+            has_roles: roles.length,
+            has_capabilities: capabilityTermIds.length,
+          },
+        };
+
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      } catch (error) {
+        await logAudit('post_create', 'post', {
+          resourceTitle: title,
+          success: false,
+          errorMessage: error instanceof Error ? error.message : 'Unknown error',
+          metadata: { created_via: 'case_study_scaffold' },
+        });
+        return {
+          content: [{ type: 'text', text: `Error: ${error instanceof Error ? error.message : 'Unknown error'}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
   // ============================================
   // CONTENT PLANNER TOOL (Milestone 3)
   // ============================================
@@ -2621,7 +3443,9 @@ NOTE: Never creates with status "publish". Use content_set_status after review.`
         const wpSiteUrl = wpClient.getSiteUrl();
 
         // Convert block tree to Gutenberg HTML
-        const gutenbergHtml = serializeBlockTree(plan.block_tree);
+        const rawGutenbergHtml = serializeBlockTree(plan.block_tree);
+        // Enrich ACF blocks with field key references from registry
+        const gutenbergHtml = enrichAcfBlocksInContent(rawGutenbergHtml);
 
         // Build media operations preview
         const mediaOperations = plan.media_plan.map((mp: MediaPlacement, idx: number) => {
@@ -3116,21 +3940,19 @@ function generateProjectBlockTree(
 
     if (mediaBlock.isAcf && imageAssets.length > 0) {
       // Use ACF image block (image-grid or slideshow)
-      const imageItems = imageAssets.map((a, i) => ({
-        image: a.source_value,
-        alt: a.alt_text || a.caption || `Project image ${i + 1}`,
-        caption: a.caption || '',
-      }));
+      // Extract media IDs from source_value (expects WordPress Media IDs as strings)
+      const imageIds = imageAssets.map((a) => String(a.source_value));
 
       if (mediaBlock.blockName === 'acf/image-grid') {
         blocks.push(createAcfBlock('acf/image-grid', {
-          image_grid_heading: 'Project Artifacts',
-          image_grid_items: imageItems,
+          heading: 'Project Artifacts',
+          dek: '',
+          images: imageIds,
         }, validation));
       } else if (mediaBlock.blockName === 'acf/slideshow') {
         blocks.push(createAcfBlock('acf/slideshow', {
-          slideshow_heading: 'Project Artifacts',
-          slideshow_items: imageItems,
+          heading: 'Project Artifacts',
+          images: imageIds,
         }, validation));
       }
     } else {
@@ -4164,6 +4986,99 @@ function injectFieldKeyReferences(
   }
 
   return result;
+}
+
+/**
+ * Enrich ACF blocks in WordPress content string with field key references.
+ *
+ * Parses WordPress block comments in the content, detects ACF blocks (<!-- wp:acf/...),
+ * looks up field keys from the block template registry, and injects underscore-prefixed
+ * field keys into the block's data attribute.
+ *
+ * @param content - Raw WordPress content string with block comments
+ * @returns Enriched content string with ACF field keys injected
+ *
+ * @example
+ * Input:  <!-- wp:acf/hero {"name":"acf/hero","data":{"heading":"Hello"},"mode":"edit"} -->
+ * Output: <!-- wp:acf/hero {"name":"acf/hero","data":{"heading":"Hello","_heading":"field_64ce8d5d72019_field_64ce8bacd9337"},"mode":"edit"} -->
+ */
+function enrichAcfBlocksInContent(content: string): string {
+  if (!content || typeof content !== 'string') {
+    return content;
+  }
+
+  // Regex to match WordPress block comments
+  // Captures: full match, block name (after wp:), attributes JSON, optional closing
+  // Handles both self-closing (/-->) and paired (-->...<!-- /wp:) formats
+  const blockPattern = /<!--\s*wp:([a-z0-9/-]+)(\s+(\{[\s\S]*?\}))?\s*(\/)?-->/gi;
+
+  return content.replace(blockPattern, (match, blockName, _attrsPart, attrsJson, selfClosing) => {
+    // Only process ACF blocks
+    if (!blockName.startsWith('acf/')) {
+      return match;
+    }
+
+    // Check if template exists in registry
+    const template = blockTemplateRegistry[blockName];
+    if (!template) {
+      console.warn(`[enrichAcfBlocksInContent] No template found for ${blockName} - block will pass through unchanged`);
+      return match;
+    }
+
+    // Parse existing attributes, or create empty object if none
+    let attrs: Record<string, unknown> = {};
+    if (attrsJson) {
+      try {
+        attrs = JSON.parse(attrsJson);
+      } catch (e) {
+        console.warn(`[enrichAcfBlocksInContent] Failed to parse attributes for ${blockName}: ${e}`);
+        return match;
+      }
+    }
+
+    // Get or create data object
+    const data = (attrs.data as Record<string, unknown>) || {};
+
+    // Track if we made any changes
+    let modified = false;
+
+    // Inject field keys from template for each data field
+    for (const [fieldName] of Object.entries(template.template)) {
+      // Skip underscore-prefixed fields (they ARE the keys)
+      if (fieldName.startsWith('_')) {
+        continue;
+      }
+
+      // Check if user provided this field in their data
+      if (fieldName in data) {
+        const keyFieldName = `_${fieldName}`;
+        // Only inject if key is missing and template has it
+        if (!(keyFieldName in data) && keyFieldName in template.template) {
+          data[keyFieldName] = template.template[keyFieldName as keyof typeof template.template];
+          modified = true;
+        }
+      }
+    }
+
+    // If no changes needed, return original
+    if (!modified) {
+      return match;
+    }
+
+    // Rebuild the block comment
+    attrs.data = data;
+    // Ensure name and mode are preserved
+    if (!attrs.name) {
+      attrs.name = blockName;
+    }
+    if (!attrs.mode) {
+      attrs.mode = 'edit';
+    }
+
+    const newAttrsJson = JSON.stringify(attrs);
+    const closingSlash = selfClosing ? ' /' : '';
+    return `<!-- wp:${blockName} ${newAttrsJson}${closingSlash}-->`;
+  });
 }
 
 /**
