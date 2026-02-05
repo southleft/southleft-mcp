@@ -4989,11 +4989,50 @@ function injectFieldKeyReferences(
 }
 
 /**
+ * Detect if ACF block data is in "nested array" format (created by WordPress editor)
+ * vs "flat" format (created programmatically by this MCP).
+ *
+ * Nested format example: { split_media_content_groups: [{split_media_content_kicker: "..."}] }
+ * Flat format example: { split_media_content_groups_0_split_media_content_kicker: "..." }
+ *
+ * Content in nested format should NOT be modified as:
+ * 1. It already has all the field keys it needs from WordPress
+ * 2. Re-serializing JSON corrupts Unicode escapes (e.g., \u003c becomes <)
+ * 3. It was created/saved by the WordPress editor and is in a valid state
+ */
+function isNestedAcfDataFormat(data: Record<string, unknown>): boolean {
+  // Check for array values which indicate nested repeater format
+  for (const value of Object.values(data)) {
+    if (Array.isArray(value) && value.length > 0 && typeof value[0] === 'object') {
+      return true;
+    }
+  }
+  // Check for nested objects with content (like button link objects with url/title)
+  // These are also signs of editor-saved content
+  for (const [key, value] of Object.entries(data)) {
+    // Skip underscore-prefixed field keys
+    if (key.startsWith('_')) continue;
+    // If value is an object with common ACF link/button properties, it's nested format
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const obj = value as Record<string, unknown>;
+      if ('url' in obj || 'title' in obj || 'target' in obj) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * Enrich ACF blocks in WordPress content string with field key references.
  *
  * Parses WordPress block comments in the content, detects ACF blocks (<!-- wp:acf/...),
  * looks up field keys from the block template registry, and injects underscore-prefixed
  * field keys into the block's data attribute.
+ *
+ * IMPORTANT: This function only enriches content created programmatically (flat format).
+ * Content created/saved by the WordPress editor (nested array format) is passed through
+ * unchanged to preserve Unicode escapes and avoid corruption.
  *
  * @param content - Raw WordPress content string with block comments
  * @returns Enriched content string with ACF field keys injected
@@ -5038,6 +5077,13 @@ function enrichAcfBlocksInContent(content: string): string {
 
     // Get or create data object
     const data = (attrs.data as Record<string, unknown>) || {};
+
+    // CRITICAL: Skip enrichment for editor-saved content (nested array format)
+    // Re-serializing this content corrupts Unicode escapes like \u003c → <
+    // which breaks HTML content in WYSIWYG fields
+    if (isNestedAcfDataFormat(data)) {
+      return match;
+    }
 
     // Track if we made any changes
     let modified = false;
