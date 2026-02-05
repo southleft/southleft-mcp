@@ -4989,16 +4989,13 @@ function injectFieldKeyReferences(
 }
 
 /**
- * Detect if ACF block data is in "nested array" format (created by WordPress editor)
- * vs "flat" format (created programmatically by this MCP).
+ * Detect if ACF block data is in "nested array" format (created by WordPress editor or MCP)
+ * vs "flat" format (created programmatically with indexed field names).
  *
  * Nested format example: { split_media_content_groups: [{split_media_content_kicker: "..."}] }
  * Flat format example: { split_media_content_groups_0_split_media_content_kicker: "..." }
  *
- * Content in nested format should NOT be modified as:
- * 1. It already has all the field keys it needs from WordPress
- * 2. Re-serializing JSON corrupts Unicode escapes (e.g., \u003c becomes <)
- * 3. It was created/saved by the WordPress editor and is in a valid state
+ * Nested format needs to be converted to flat format for ACF to populate edit forms.
  */
 function isNestedAcfDataFormat(data: Record<string, unknown>): boolean {
   // Check for array values which indicate nested repeater format
@@ -5007,20 +5004,72 @@ function isNestedAcfDataFormat(data: Record<string, unknown>): boolean {
       return true;
     }
   }
-  // Check for nested objects with content (like button link objects with url/title)
-  // These are also signs of editor-saved content
-  for (const [key, value] of Object.entries(data)) {
-    // Skip underscore-prefixed field keys
-    if (key.startsWith('_')) continue;
-    // If value is an object with common ACF link/button properties, it's nested format
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      const obj = value as Record<string, unknown>;
-      if ('url' in obj || 'title' in obj || 'target' in obj) {
-        return true;
-      }
+  return false;
+}
+
+/**
+ * Check if nested format data already has field key references (editor-saved content).
+ * Editor-saved content has underscore-prefixed field keys alongside the nested data.
+ */
+function hasFieldKeyReferences(data: Record<string, unknown>): boolean {
+  // Check if any underscore-prefixed field key references exist
+  for (const key of Object.keys(data)) {
+    if (key.startsWith('_') && !key.startsWith('__')) {
+      return true;
     }
   }
   return false;
+}
+
+/**
+ * Convert nested ACF data format to flat indexed format.
+ * This is necessary for ACF to properly hydrate edit forms.
+ *
+ * Input:  { groups: [{field: "value1"}, {field: "value2"}], other: "data" }
+ * Output: { groups: 2, groups_0_field: "value1", groups_1_field: "value2", other: "data" }
+ *
+ * Also handles nested link objects by keeping them as-is (they don't need flattening).
+ */
+function flattenNestedAcfData(data: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(data)) {
+    // Preserve existing field key references
+    if (key.startsWith('_')) {
+      result[key] = value;
+      continue;
+    }
+
+    // Detect repeater arrays (array of objects)
+    if (Array.isArray(value) && value.length > 0 && typeof value[0] === 'object' && value[0] !== null) {
+      // Check if it's a simple link object incorrectly wrapped in array
+      const firstItem = value[0] as Record<string, unknown>;
+      const isLinkObject = Object.keys(firstItem).length <= 3 &&
+        ('url' in firstItem || 'title' in firstItem || 'target' in firstItem);
+
+      if (!isLinkObject) {
+        // Flatten repeater: add count and indexed fields
+        result[key] = value.length;
+
+        value.forEach((row, index) => {
+          if (typeof row === 'object' && row !== null) {
+            for (const [subKey, subValue] of Object.entries(row as Record<string, unknown>)) {
+              // Skip any underscore-prefixed keys in nested data
+              if (subKey.startsWith('_')) continue;
+              const flatKey = `${key}_${index}_${subKey}`;
+              result[flatKey] = subValue;
+            }
+          }
+        });
+        continue;
+      }
+    }
+
+    // Pass through all other values (including link objects, simple values, etc.)
+    result[key] = value;
+  }
+
+  return result;
 }
 
 /**
@@ -5078,15 +5127,23 @@ function enrichAcfBlocksInContent(content: string): string {
     // Get or create data object
     const data = (attrs.data as Record<string, unknown>) || {};
 
-    // CRITICAL: Skip enrichment for editor-saved content (nested array format)
-    // Re-serializing this content corrupts Unicode escapes like \u003c → <
-    // which breaks HTML content in WYSIWYG fields
+    // Handle nested array format (from WordPress editor or MCP-created content)
+    // - Editor-saved content has field key references (_fieldname) and should be skipped
+    //   to preserve Unicode escapes like \u003c
+    // - MCP-created content lacks field keys and must be converted to flat format
+    //   for ACF to properly hydrate the edit form
+    let processedData = data;
     if (isNestedAcfDataFormat(data)) {
-      return match;
+      if (hasFieldKeyReferences(data)) {
+        // Editor-saved content - pass through unchanged to preserve Unicode escapes
+        return match;
+      }
+      // MCP-created nested content - convert to flat format for editability
+      processedData = flattenNestedAcfData(data);
     }
 
-    // Track if we made any changes
-    let modified = false;
+    // Track if we made any changes (flattening counts as a change)
+    let modified = processedData !== data;
 
     // Inject field keys from template for each data field
     for (const [fieldName] of Object.entries(template.template)) {
@@ -5096,11 +5153,11 @@ function enrichAcfBlocksInContent(content: string): string {
       }
 
       // Check if user provided this field in their data
-      if (fieldName in data) {
+      if (fieldName in processedData) {
         const keyFieldName = `_${fieldName}`;
         // Only inject if key is missing and template has it
-        if (!(keyFieldName in data) && keyFieldName in template.template) {
-          data[keyFieldName] = template.template[keyFieldName as keyof typeof template.template];
+        if (!(keyFieldName in processedData) && keyFieldName in template.template) {
+          processedData[keyFieldName] = template.template[keyFieldName as keyof typeof template.template];
           modified = true;
         }
       }
@@ -5112,7 +5169,7 @@ function enrichAcfBlocksInContent(content: string): string {
     }
 
     // Rebuild the block comment
-    attrs.data = data;
+    attrs.data = processedData;
     // Ensure name and mode are preserved
     if (!attrs.name) {
       attrs.name = blockName;
