@@ -133,9 +133,14 @@ app.use('*', cors({
     if (origin && allowedOrigins.includes(origin)) {
       return origin;
     }
-    // Allow local development
-    if (origin && origin.includes('localhost')) {
-      return origin;
+    // Allow local development (exact hostname match only)
+    if (origin) {
+      try {
+        const url = new URL(origin);
+        if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
+          return origin;
+        }
+      } catch { /* invalid origin */ }
     }
     // Allow requests without origin (OAuth callbacks, direct requests)
     if (!origin) {
@@ -842,18 +847,7 @@ app.post('/authorize', async (c) => {
       });
     }
 
-    console.log('[AUTHORIZE] Saving session:', {
-      sessionId: session.id.substring(0, 8) + '...',
-      wpSiteUrl: session.wpSiteUrl,
-      wpUsername: session.wpUsername,
-      hasAppPassword: !!session.wpAppPassword,
-      appPasswordLength: session.wpAppPassword?.length || 0,
-      wpUserId: session.wpUserId,
-      isAuthenticated: isSessionAuthenticated(session),
-    });
-
     await sessionStore.set(session.id, session);
-    console.log('[AUTHORIZE] Session saved successfully');
 
     // Redirect back to Claude with the authorization code using HTTP 302
     // This is critical - Claude Desktop expects HTTP redirects, not JavaScript navigation
@@ -895,25 +889,12 @@ app.post('/token', async (c) => {
     const code = body.code as string;
 
     if (grant_type === 'authorization_code') {
-      console.log('[TOKEN] Exchange request:', { code: code?.substring(0, 8) + '...' });
-
       // The code IS the session ID (like harvest-mcp pattern)
       const session = await sessionStore.get(code);
 
-      console.log('[TOKEN] Session lookup:', {
-        found: !!session,
-        wpSiteUrl: session?.wpSiteUrl || '(empty)',
-        wpUsername: session?.wpUsername || '(empty)',
-        hasAppPassword: !!session?.wpAppPassword,
-        isAuthenticated: session ? isSessionAuthenticated(session) : false,
-      });
-
       if (!session || !session.wpSiteUrl) {
-        console.log('[TOKEN] Returning invalid_grant - session not found or no wpSiteUrl');
         return c.json({ error: 'invalid_grant' }, 400);
       }
-
-      console.log('[TOKEN] Returning access_token:', { sessionId: session.id.substring(0, 8) + '...' });
 
       // Return the session ID as the access token
       return c.json({
@@ -990,7 +971,7 @@ function registerWordPressTools(
       if (env.AUDIT_LOGS) {
         await storeAuditLog(env.AUDIT_LOGS, entry);
       }
-      console.log('[AUDIT]', action, options.success !== false ? 'success' : 'failed', entry.id);
+      // Audit entry stored in KV
     } catch (err) {
       // Don't fail the operation if audit logging fails
       console.error('[AUDIT] Failed to log:', err);
@@ -5263,29 +5244,16 @@ app.all('/mcp', async (c) => {
     sessionId = c.req.header('mcp-session-id') || undefined;
   }
 
-  // Debug logging
-  console.log('[MCP] Request received:', {
-    method: request.method,
-    hasAuthHeader: !!authHeader,
-    sessionId: sessionId?.substring(0, 8) + '...',
-  });
-
   // Load session (don't create one - require authentication)
   let session: Session | null = null;
   if (sessionId) {
     session = await sessionStore.get(sessionId);
-    console.log('[MCP] Session lookup:', {
-      found: !!session,
-      isAuthenticated: session ? isSessionAuthenticated(session) : false,
-    });
   }
 
   // If no valid authenticated session, return 401 with WWW-Authenticate header
   // This tells Claude Desktop to initiate the OAuth flow per MCP Authorization spec (RFC 9728)
   if (!session || !isSessionAuthenticated(session)) {
     const resourceMetadataUrl = `${baseUrl}/.well-known/oauth-protected-resource`;
-    console.log('[MCP] Returning 401 - session not authenticated');
-
     const origin = c.req.header('Origin');
     const corsOrigin = origin || '*';
 
@@ -5308,14 +5276,11 @@ app.all('/mcp', async (c) => {
     });
   }
 
-  console.log('[MCP] Session authenticated, processing with MCP SDK transport');
-
   // Rate limiting check (M9.1)
   const rateLimitConfig = getRateLimitConfig(c.env);
   const rateLimitResult = await checkRateLimit(c.env.SESSIONS, session.id, rateLimitConfig);
 
   if (!rateLimitResult.allowed) {
-    console.log('[MCP] Rate limit exceeded for session:', session.id.substring(0, 8) + '...');
     return rateLimitResponse(rateLimitResult);
   }
 

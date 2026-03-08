@@ -1,7 +1,8 @@
 # Southleft WordPress MCP - Cloudflare Workers Configuration
 name = "southleft-mcp"
 main = "src/workers/index.ts"
-account_id = "4718d49e576512c578ff94c6b1ba7d3f"
+# Set via CLOUDFLARE_ACCOUNT_ID env var or `wrangler whoami`
+# account_id = ""
 compatibility_date = "2024-12-01"
 compatibility_flags = ["nodejs_compat"]
 

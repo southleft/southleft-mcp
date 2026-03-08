@@ -34,3 +34,15 @@ coverage/
 
 # Serena MCP local data
 .serena/
+
+# Screenshots and temporary images
+*.png
+*.jpg
+*.jpeg
+
+# npm artifacts
+*.tgz
+.npmrc
+
+# Documentation snapshots (may contain internal URLs)
+docs/pulse-health-snapshot.txt

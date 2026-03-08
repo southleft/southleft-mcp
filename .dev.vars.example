@@ -5,4 +5,4 @@
 SESSION_SECRET=your_session_secret_here
 
 # WordPress site URL (optional - can be set per-session)
-WP_SITE_URL=https://southleft.lndo.site
+WP_SITE_URL=https://your-wordpress-site.example.com

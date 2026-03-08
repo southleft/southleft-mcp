@@ -38,7 +38,7 @@ export function loadWorkersConfig(env: Env, request: Request): Config {
     },
     security: {
       allowedOrigins: (env.ALLOWED_ORIGINS || 'https://claude.ai').split(',').map(s => s.trim()),
-      sessionSecret: env.SESSION_SECRET || 'dev-secret-change-in-production',
+      sessionSecret: env.SESSION_SECRET || (() => { throw new Error('SESSION_SECRET environment variable is required'); })(),
       sessionTtlHours: parseInt(env.SESSION_TTL_HOURS || '24', 10),
     },
     wordpress: {

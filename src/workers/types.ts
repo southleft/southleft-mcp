@@ -44,7 +44,7 @@ export interface Session {
   // WordPress connection
   wpSiteUrl?: string;
   wpUsername?: string;
-  wpAppPassword?: string; // Encrypted
+  wpAppPassword?: string; // Stored in KV (Cloudflare-managed encryption at rest)
   wpUserId?: number;
   wpUserEmail?: string;
 
