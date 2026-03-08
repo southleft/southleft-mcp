@@ -41,7 +41,7 @@ RATE_LIMIT_PER_HOUR = "5000"
 # - WP_LOCAL_URL (e.g., https://southleft.lndo.site)
 # - WP_DEV_URL (e.g., https://dev-southleft.pantheonsite.io)
 # - WP_TEST_URL (e.g., https://test-southleft.pantheonsite.io)
-# - WP_LIVE_URL (e.g., https://live-southleft.pantheonsite.io)
+# - WP_LIVE_URL (e.g., https://southleft.com) — use public domain, not Pantheon URL
 
 # Development environment (uses preview_id automatically with wrangler dev)
 [env.dev]

@@ -296,7 +296,7 @@ function getAvailableEnvironments(env: Env): EnvironmentInfo[] {
     { name: 'local', label: 'Local (Lando)', url: env.WP_LOCAL_URL, available: !!env.WP_LOCAL_URL },
     { name: 'dev', label: 'Pantheon Dev', url: env.WP_DEV_URL, available: !!env.WP_DEV_URL },
     { name: 'test', label: 'Pantheon Test', url: env.WP_TEST_URL, available: !!env.WP_TEST_URL },
-    { name: 'live', label: 'Pantheon Live', url: env.WP_LIVE_URL, available: !!env.WP_LIVE_URL },
+    { name: 'live', label: 'Production', url: env.WP_LIVE_URL, available: !!env.WP_LIVE_URL },
   ];
   return environments;
 }
